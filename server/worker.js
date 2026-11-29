@@ -9,7 +9,7 @@
 // the plan price to the payment wallet with that key attached. The server finds the transfer by the key on Helius, checks recipient,
 // exact amount, confirmation and that the signature was never used before, then turns the plan on. A cron re-checks every 5 minutes.
 
-const API_V = 25;
+const API_V = 28;
 // Owner wallet(s) — always allowed into the dashboard. More owners can be added in Site control.
 const OWNER_WALLETS = 'CZQkA9JszBPP7x2LescrtZwh1LGoxZwnW68wLbdFPz93';
 // Sites allowed to call this API from a browser
@@ -30,7 +30,7 @@ const PLANS = { m1: { name: '1 month', days: 30 }, m3: { name: '3 months', days:
 const DEFAULTS = {
   site_live: '1', signups: '1', payments: '0', founder: '1', alerts: '1', announce: '',
   prices: JSON.stringify({ m1: 2, m3: 5, m6: 9, m12: 15, lifetime: 30 }), founder_max: '100',
-  free_tokens: '4', free_wallets: '10', paid_wallets: '4000',
+  free_tokens: '4', free_wallets: '5', paid_wallets: '0',   // paid_wallets 0 = unlimited
   pay_wallet: OWNER_WALLETS.split(',')[0], owner_wallets: OWNER_WALLETS, owner_emails: '', google_client_id: '',
   hook_id: '', hook_secret: '', hook_url: '', hook_count: '0', hook_synced: '0', hook_err: '', hook_dirty: '0', lps: '{}', lp_seen: '{}', rules: '{}'
 };
@@ -117,7 +117,8 @@ async function init(env) {
     env.DB.prepare(`CREATE INDEX IF NOT EXISTS pay_user ON payments(user_id, created)`),
     env.DB.prepare(`CREATE INDEX IF NOT EXISTS pay_status ON payments(status, created)`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS token_meta(mint TEXT PRIMARY KEY, j TEXT NOT NULL, dex_t INTEGER NOT NULL DEFAULT 0, st_t INTEGER NOT NULL DEFAULT 0, ord_t INTEGER NOT NULL DEFAULT 0)`),
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS wallet_worth(wallet TEXT PRIMARY KEY, sol REAL, t INTEGER NOT NULL)`)
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS wallet_worth(wallet TEXT PRIMARY KEY, sol REAL, t INTEGER NOT NULL)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS api_cache(k TEXT PRIMARY KEY, j TEXT NOT NULL, t INTEGER NOT NULL)`)
   ]);
   // columns added after build 1
   for (const sql of ['ALTER TABLE users ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0', "ALTER TABLE users ADD COLUMN via TEXT NOT NULL DEFAULT ''", 'ALTER TABLE users ADD COLUMN follow INTEGER NOT NULL DEFAULT 1']) {
@@ -126,6 +127,10 @@ async function init(env) {
   for (const sql of ['ALTER TABLE payments ADD COLUMN usd REAL NOT NULL DEFAULT 0', 'ALTER TABLE trades ADD COLUMN amt REAL NOT NULL DEFAULT 0', "ALTER TABLE users ADD COLUMN prefs TEXT NOT NULL DEFAULT ''"]) {
     try { await env.DB.prepare(sql).run(); } catch (e) { /* already there */ }
   }
+  // one time: wallet limits Free 5, Paid unlimited (0)
+  if (!(await env.DB.prepare("SELECT v FROM settings WHERE k = 'mig_wl5'").first())) await env.DB.batch([
+    env.DB.prepare("UPDATE settings SET v = '5' WHERE k = 'free_wallets'"), env.DB.prepare("UPDATE settings SET v = '0' WHERE k = 'paid_wallets'"),
+    env.DB.prepare("INSERT OR IGNORE INTO settings(k, v) VALUES('mig_wl5', '1')")]);
   ready = true;
 }
 // ---- database usage: rows read / written, taken from D1's own reply to every query, added to today's stats ----
@@ -394,7 +399,7 @@ async function handle(req, env, ctx) {
   }
 
   // ---------- public app (Scan Holders) ----------
-  if (path === '/api/feed' || path === '/api/trades' || path === '/api/token' || path === '/api/token/wallets' || path === '/api/wallets' || path.startsWith('/api/wallets/') || path === '/api/prefs') {
+  if (path === '/api/feed' || path === '/api/trades' || path === '/api/token' || path.startsWith('/api/token/') || path === '/api/holder' || path === '/api/track' || path === '/api/wallets' || path.startsWith('/api/wallets/') || path === '/api/prefs') {
     const s = await getSettings(env);
     const se = await sessionFromRequest(req, env), u = se ? se.user : null;
     const full = !!u && (planActive(u) || isOwner(u, s));
@@ -553,6 +558,15 @@ function classifyLinks(urls) {
     else if (/instagram\.com/.test(u)) s.ig = true; else if (/tiktok\.com/.test(u)) s.tt = true; else if (/^https?:\/\//.test(u)) s.web = true; }
   return s;
 }
+// real link per social (first one found), for the token sheet buttons
+function pickLinks(urls) {
+  const o = {};
+  for (const u0 of urls) { const u = String(u0 || '').trim(); if (!/^https?:\/\/[^/]+\/?\S*/i.test(u)) continue; const l = u.toLowerCase();
+    const k = /(^|\/\/|\.)(x|twitter)\.com/.test(l) ? 'x' : /(^|\/\/)t\.me\/|telegram/.test(l) ? 'tg' : /instagram\.com/.test(l) ? 'ig' : /tiktok\.com/.test(l) ? 'tt' : 'web';
+    if ((k === 'x' || k === 'tg') && /^https?:\/\/(www\.)?(x\.com|twitter\.com|t\.me)\/?$/i.test(u)) continue;   // bare site, no account
+    if (!o[k]) o[k] = u.slice(0, 300); }
+  return o;
+}
 function dexMeta(p) {
   const tx = p.txns || {}, v = p.volume || {}, pc = p.priceChange || {}, info = p.info || null, links = [];
   if (info) { (info.websites || []).forEach(w => links.push(w && w.url)); (info.socials || []).forEach(x => links.push(x && (x.url || (x.type === 'twitter' ? 'https://x.com' : x.type === 'telegram' ? 'https://t.me/' : '')))); }
@@ -560,7 +574,7 @@ function dexMeta(p) {
   return { sym: p.baseToken && p.baseToken.symbol, name: p.baseToken && p.baseToken.name, img: info && info.imageUrl || null, mcD: n(p.marketCap) ?? n(p.fdv), liqD: p.liquidity ? n(p.liquidity.usd) : null,
     price: n(+p.priceUsd), vol: { m5: n(v.m5), h1: n(v.h1), h6: n(v.h6), h24: n(v.h24) }, pc: { m5: n(pc.m5), h1: n(pc.h1), h6: n(pc.h6), h24: n(pc.h24) },
     tx: { m5: txo(tx.m5), h1: txo(tx.h1), h6: txo(tx.h6), h24: txo(tx.h24) }, pairAt: p.pairCreatedAt ? Math.floor(p.pairCreatedAt / 1000) : null, dexId: String(p.dexId || '').toLowerCase(),
-    boosts: (p.boosts && +p.boosts.active) || 0, dexPaid: !!(info && (info.imageUrl || (info.socials || []).length || (info.websites || []).length)), socD: classifyLinks(links), url: p.url || '', pair: p.pairAddress || '' };
+    boosts: (p.boosts && +p.boosts.active) || 0, dexPaid: !!(info && (info.imageUrl || (info.socials || []).length || (info.websites || []).length)), socD: classifyLinks(links), lnD: pickLinks(links), url: p.url || '', pair: p.pairAddress || '' };
 }
 function stMeta(ti) {
   const tk = ti.token || {}, pools = Array.isArray(ti.pools) ? ti.pools : [], r = ti.risk || {}, ev = ti.events || {};
@@ -575,7 +589,7 @@ function stMeta(ti) {
     bundlers: pct(r.bundlers), snipers: pct(r.snipers), top10: typeof r.top10 === 'number' ? r.top10 : null, dev: r.dev && typeof r.dev.percentage === 'number' ? r.dev.percentage : null,
     fees: r.fees && typeof r.fees.total === 'number' ? r.fees.total : null, holders: typeof ti.holders === 'number' ? ti.holders : null,
     pc30e: ev['30m'] && typeof ev['30m'].priceChangePercentage === 'number' ? ev['30m'].priceChangePercentage : null,
-    socS: classifyLinks(Object.values(ext).filter(x => typeof x === 'string')) };
+    socS: classifyLinks(Object.values(ext).filter(x => typeof x === 'string')), lnS: pickLinks(Object.values(ext).filter(x => typeof x === 'string')) };
 }
 async function metaGet(env, mints, fromDb) {
   const out = {}, need = [], c = caching() && !fromDb, T = Date.now();
@@ -643,7 +657,10 @@ async function stWork(env, mints, wantOrders) {
       await sleep(1050);
       const b = await get('/stats/' + m);
       const patch = a.j ? stMeta(a.j) : { noST: a.s === 404 };
-      if (b.j) { const ub = {}; for (const k of ['15m', '30m', '1h', '24h']) if (b.j[k] && typeof b.j[k].buyers === 'number') ub[k] = b.j[k].buyers;
+      if (b.j) { const ub = {}, sv = {}, sp = {}; for (const k of ['15m', '30m', '1h', '24h']) if (b.j[k] && typeof b.j[k].buyers === 'number') ub[k] = b.j[k].buyers;
+        for (const k of ['5m', '30m', '1h', '4h', '24h']) { const o = b.j[k]; if (!o) continue; const vv = typeof o.volume === 'number' ? o.volume : o.volume && typeof o.volume.total === 'number' ? o.volume.total : null;
+          if (vv != null) sv[k] = vv; if (typeof o.priceChangePercentage === 'number') sp[k] = o.priceChangePercentage; }
+        patch.stv = sv; patch.stp = sp;
         patch.ub = ub; if (b.j['30m'] && typeof b.j['30m'].priceChangePercentage === 'number') patch.pc30 = b.j['30m'].priceChangePercentage; }
       await metaPut(env, { [m]: patch }, 'st'); n++;
       await sleep(1050);
@@ -784,7 +801,9 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
   const DB = env.DB, t = now(), uid = u ? u.id : -1, follow = !u || u.follow !== 0;
   const RU = rulesOf(s), rh = spikes ? RU.spk : RU.hot, LPS = await lpState(env, s);
   const win = spikes ? Math.max(60, (R(RU.spk, 'win') || 15) * 60) : [300, 900, 3600, 14400, 86400].includes(+q.get('win')) ? +q.get('win') : 3600;
-  const f = spikes ? parseFilters(JSON.stringify({ b: { all: false, kol: true, smart: true } }), full) : parseFilters(q.get('f'), full);
+  // KOL / Smart / Mine tabs: only that kind of wallet, site rules only (your Hot filters are not used here)
+  const only = !spikes && ['kol', 'smart', 'mine'].includes(q.get('tab')) ? q.get('tab') : null;
+  const f = spikes || only ? parseFilters(JSON.stringify({ b: { all: false, kol: only !== 'smart', smart: only !== 'kol' } }), full) : parseFilters(q.get('f'), full);
   // Buyers: All = whole market + every KOL and smart wallet coin, ranked equally. Otherwise KOL / Smart / both.
   const ALL = !spikes && f.b.all, tOnly = f.b.kol || f.b.smart;
   const tracked = ALL || tOnly, FREE = Math.max(1, +s.free_tokens || 4);
@@ -796,7 +815,7 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
     const rows = await trackedRows(env, t, win, minBuy, uid, follow);
     const by = {};
     for (const r of rows) {
-      if (!kinds.includes(r.kind)) continue;
+      if (only === 'mine' ? r.uname == null : !kinds.includes(r.kind)) continue;
       const holding = r.bamt > 0 ? (r.bamt - r.samt) / r.bamt > 0.5 : r.sn === 0;
       const age = t - r.blast, fresh = age < 900 ? 1 : age < 3600 ? 0.7 : age < 14400 ? 0.4 : 0.2;
       const x = by[r.mint] = by[r.mint] || { mint: r.mint, nb: 0, kol: 0, smart: 0, buyers: 0, solIn: 0, holding: 0, first: Infinity, last: 0, raw: 0, sold: 0, w: [], entrySol: 0, entryAmt: 0, firstPx: null, firstTs: Infinity };
@@ -804,7 +823,7 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
       x.first = Math.min(x.first, r.bfirst); x.last = Math.max(x.last, r.blast);
       x.raw += (r.kind === 'kol' ? 3 : 2) * fresh * (holding ? 1 : 0.3);
       if (r.bamt > 0 && r.bsolA > 0) { x.entrySol += r.bsolA; x.entryAmt += r.bamt; if (r.bfirst < x.firstTs) { x.firstTs = r.bfirst; x.firstPx = r.bsolA / r.bamt; } }
-      x.w.push({ w: r.wallet, kind: r.kind, name: r.name || r.uname || '', x: r.handle || '', sol: Math.round(r.bsol * 100) / 100, ts: r.bfirst, holding });
+      x.w.push({ w: r.wallet, kind: r.uname != null && only === 'mine' ? 'mine' : r.kind, name: r.name || r.uname || '', x: r.handle || '', sol: Math.round(r.bsol * 100) / 100, ts: r.bfirst, lt: r.blast, holding });
     }
     toks = Object.values(by).map(x => { x.raw += Math.log2(1 + x.solIn) * 0.5; return x; });
     if (spikes) toks = toks.filter(x => x.nb >= (R(RU.spk, 'buys') || 1));
@@ -876,9 +895,12 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
       holding: full && !x.market ? x.holding : undefined, sold: full && !x.market ? x.sold : undefined,
       buys: v.buys, sells: v.sells, vol: v.vol, spike: x.spike || null, stage: v.stage, lp: v.lp, created: v.created, fees: v.fees, holders: v.holders, curve: v.stage === 'bond' ? v.curve : null, soc: v.soc, dev: v.dev,
       wn: x.buyers || 0, wl: (x.w || []).slice().sort((a, b) => a.ts - b.ts).slice(0, 6).map(z => ({ kind: z.kind, name: z.name, x: z.x })),
-      bundlers: v.bundlers, snipers: v.snipers, top10: v.top10, entryMc: entry, buyersList: (x.w || []).sort((a, b) => a.ts - b.ts).slice(0, full ? 12 : 3) });
+      bundlers: v.bundlers, snipers: v.snipers, top10: v.top10, entryMc: entry,
+      lm: x.market || !(x.w || []).length ? null : (z => ({ name: z.name, x: z.x, kind: z.kind, sol: z.sol, ts: z.lt || z.ts }))((x.w || []).slice().sort((a, b) => (b.lt || b.ts) - (a.lt || a.ts))[0]), buyersList: (x.w || []).sort((a, b) => a.ts - b.ts).slice(0, full ? 12 : 3) });
   }
-  const key = { hot: z => z.hot, new: z => z.created || 0, buyers: z => z.buyers || 0, sol: z => z.solIn ?? z.vol ?? 0, mc: z => z.mc || 0, vol: z => z.vol || 0, fees: z => z.fees || 0 }[f.sort] || (z => z.hot);
+  const ks = only && ['latest', 'buyers', 'sol', 'mc'].includes(q.get('ks')) ? q.get('ks') : only ? 'latest' : null;
+  const key = ks ? { latest: z => z.last || 0, buyers: z => z.buyers || 0, sol: z => z.solIn || 0, mc: z => z.mc || 0 }[ks]
+    : { hot: z => z.hot, new: z => z.created || 0, buyers: z => z.buyers || 0, sol: z => z.solIn ?? z.vol ?? 0, mc: z => z.mc || 0, vol: z => z.vol || 0, fees: z => z.fees || 0 }[f.sort] || (z => z.hot);
   pass.sort((a, b) => key(b) - key(a) || (b.last || 0) - (a.last || 0));
   D.filters = Math.max(0, D.checked - D.noLp - D.lpOff - D.unsafe - D.rules - pass.length);
   if (Object.keys(newLp).length) later((async () => { const s2 = await getSettings(env); let seen = {}; try { seen = JSON.parse(s2.lp_seen || '{}'); } catch (e) { }
@@ -886,7 +908,32 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
     if (added) await setSetting(env, 'lp_seen', JSON.stringify(seen)); })().catch(() => { }));
   const count = pass.length, vis = full ? pass.slice(0, 60) : pass.slice(0, FREE);
   const plan = u ? (isOwner(u, s) ? 'owner' : planActive(u) ? u.plan : 'free') : 'guest';
-  return json(req, { ok: true, tab: spikes ? 'spikes' : 'hot', spk: spikes ? { min: Math.round(win / 60), buys: R(RU.spk, 'buys') || 1, market: !!RU.spk.market.on } : undefined, win, plan, mode: ALL ? 'all' : 'tracked', limit: full ? null : FREE, count, tokens: q.get('dry') ? [] : vis, locked: count - vis.length, waiting, filters: f, diag: D });
+  return json(req, { ok: true, tab: spikes ? 'spikes' : only || 'hot', ks, spk: spikes ? { min: Math.round(win / 60), buys: R(RU.spk, 'buys') || 1, market: !!RU.spk.market.on } : undefined, win, plan, mode: ALL ? 'all' : 'tracked', limit: full ? null : FREE, count, tokens: q.get('dry') ? [] : vis, locked: count - vis.length, waiting, filters: f, diag: D });
+}
+
+// ---------- small helpers for the holders data ----------
+const walletLimit = (s, full) => { if (full) { const p = +s.paid_wallets; return p > 0 ? p : null; } return Math.max(1, +s.free_wallets || 5); };   // null = unlimited
+async function stCall(env, key, p, post) {
+  try { const r = await fetch('https://data.solanatracker.io' + p, post ? { method: 'POST', headers: { 'x-api-key': key, accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify(post) }
+      : { headers: { 'x-api-key': key, accept: 'application/json' } });
+    await bump(env, 'call_stracker'); return { s: r.status, j: r.ok ? await r.json().catch(() => null) : null }; } catch (e) { return { s: 0, j: null }; }
+}
+// cache: memory first, then the database (one row per key)
+async function cacheGet(env, k, maxAge) {
+  const T = now(), c = caching() && MEM.api && MEM.api.get(k); if (c && T - c.t < maxAge) return c.j;
+  const r = await env.DB.prepare('SELECT j, t FROM api_cache WHERE k = ?').bind(k).first(); if (!r || T - r.t >= maxAge) return null;
+  let j = null; try { j = JSON.parse(r.j); } catch (e) { return null; } if (caching()) { (MEM.api = MEM.api || new Map()).set(k, { j, t: r.t }); } return j;
+}
+async function cachePut(env, k, j) {
+  const T = now(); if (caching()) { MEM.api = MEM.api || new Map(); MEM.api.set(k, { j, t: T }); if (MEM.api.size > 3000) for (const kk of [...MEM.api.keys()].slice(0, 1000)) MEM.api.delete(kk); }
+  await env.DB.prepare('INSERT INTO api_cache(k, j, t) VALUES(?, ?, ?) ON CONFLICT(k) DO UPDATE SET j = excluded.j, t = excluded.t').bind(k, JSON.stringify(j), T).run();
+}
+async function walletWorth(env, key, w, px) {
+  const r2 = await rpc(env, key, 'getAssetsByOwner', { ownerAddress: w, page: 1, limit: 1000, displayOptions: { showFungible: true, showNativeBalance: true } });
+  const nb = (r2 && r2.nativeBalance) || {}; let usd = 0;
+  for (const it of (r2 && r2.items) || []) { const p2 = it && it.token_info && it.token_info.price_info; if (p2 && typeof p2.total_price === 'number' && isFinite(p2.total_price)) usd += p2.total_price; }
+  const solAmt = (nb.lamports || 0) / 1e9 + usd / px.usd;
+  await env.DB.prepare('INSERT INTO wallet_worth(wallet, sol, t) VALUES(?, ?, ?) ON CONFLICT(wallet) DO UPDATE SET sol = excluded.sol, t = excluded.t').bind(w, solAmt, now()).run(); return solAmt;
 }
 
 // ---------- public app API ----------
@@ -897,7 +944,7 @@ async function publicApi(req, env, path, s, u, full, later) {
   const plan = u ? (isOwner(u, s) ? 'owner' : planActive(u) ? u.plan : 'free') : 'guest';
   const scope = follow ? '' : ' AND uw.wallet IS NOT NULL';   // "follow site KOLs" off → only the user's own wallets
 
-  if (path === '/api/feed' && (q.get('tab') === 'hot' || q.get('tab') === 'spikes')) return hotFeed(req, env, s, u, full, later, q, q.get('tab') === 'spikes');
+  if (path === '/api/feed' && ['hot', 'spikes', 'kol', 'smart', 'mine'].includes(q.get('tab')) && (q.get('tab') !== 'mine' || u)) return hotFeed(req, env, s, u, full, later, q, q.get('tab') === 'spikes');
   if (path === '/api/feed') {
     const tab = ['hot', 'kol', 'smart', 'spikes', 'mine'].includes(q.get('tab')) ? q.get('tab') : 'hot';
     const win = tab === 'spikes' ? 900 : Math.min(86400, Math.max(900, +q.get('win') || 14400));
@@ -942,7 +989,15 @@ async function publicApi(req, env, path, s, u, full, later) {
       WHERE t.mint = ? AND t.ts > ? AND (sw.wallet IS NOT NULL OR uw.wallet IS NOT NULL)${scope} ORDER BY t.ts DESC LIMIT 80`).bind(uid, mint, t - 86400).all()).results || [];
     const out = rows.map(r => ({ ts: r.ts, w: r.wallet, side: r.side, sol: r.sol, name: r.name || r.uname || '', x: r.handle || '', kind: r.uname != null && !r.kind ? 'mine' : r.kind || 'smart' }));
     const vis = full ? out : out.slice(0, FREE);
-    return json(req, { ok: true, plan, trades: vis, locked: out.length - vis.length, buys: rows.filter(r => r.side === 'buy').length, sells: rows.filter(r => r.side === 'sell').length });
+    // token header data: market numbers, launchpad, socials (real links), volume + change per time frame
+    const metas = await metaGet(env, [mint]); let m = metas[mint] || {};
+    if (!m._dt || t - m._dt > 60) { await dexRefresh(env, [mint], metas, new Set([mint])); m = metas[mint] || {}; }
+    if (!m._st || t - m._st > 240) later(stWork(env, [mint], false).catch(() => 0));
+    const v = view(mint, m, 3600), ln = { ...(m.lnS || {}), ...(m.lnD || {}) }, sv = m.stv || {}, sp = m.stp || {}, dv = m.vol || {}, dp = m.pc || {};
+    const token = { mint, sym: v.sym, name: v.name, img: v.img, mc: v.mc, liq: v.liq, lp: v.lp, stage: v.stage, created: v.created, url: v.url, pair: v.pair, links: ln,
+      vol: { '5m': sv['5m'] ?? dv.m5 ?? null, '30m': sv['30m'] ?? null, '1h': sv['1h'] ?? dv.h1 ?? null, '4h': sv['4h'] ?? null, '24h': sv['24h'] ?? dv.h24 ?? null },
+      pc: { '5m': sp['5m'] ?? dp.m5 ?? null, '30m': sp['30m'] ?? m.pc30 ?? m.pc30e ?? null, '1h': sp['1h'] ?? dp.h1 ?? null, '4h': sp['4h'] ?? null, '24h': sp['24h'] ?? dp.h24 ?? null } };
+    return json(req, { ok: true, plan, token, trades: vis, locked: out.length - vis.length, buys: rows.filter(r => r.side === 'buy').length, sells: rows.filter(r => r.side === 'sell').length });
   }
 
   // ---- every KOL / smart wallet in one token: entry, holding, profit, full wallet worth in SOL ----
@@ -991,6 +1046,148 @@ async function publicApi(req, env, path, s, u, full, later) {
       token: { mint, sym: v.sym, name: v.name, img: v.img, mc: v.mc, created: v.created, lp: v.lp, stage: v.stage } });
   }
 
+  // ---- token holders (Solana Tracker): top 100 with share, value, entry, PnL, hold time, and groups ----
+  if (path === '/api/token/holders') {
+    const mint = q.get('mint') || '';
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) return fail(req, 400, 'Not a valid token');
+    let H = await cacheGet(env, 'h:' + mint, 180);
+    if (!H) {
+      const key = await getKey(env, 'stracker'); if (!key) return json(req, { ok: true, none: 'Holder data needs a Solana Tracker key' });
+      const [ti, ho] = await Promise.all([stCall(env, key, '/tokens/' + mint), stCall(env, key, '/tokens/' + mint + '/holders')]);
+      if (ho.s === 429 || ti.s === 429) return json(req, { ok: true, none: 'Solana Tracker is busy — try again in a few seconds' });
+      const acc = ho.j ? (Array.isArray(ho.j.accounts) ? ho.j.accounts : Array.isArray(ho.j) ? ho.j : []) : [];
+      if (!acc.length) return json(req, { ok: true, none: ho.s === 403 ? 'Holder data is not in your Solana Tracker plan' : 'No holder data for this token yet' });
+      const T = ti.j || {}, tk = T.token || {}, r = T.risk || {}, pools = Array.isArray(T.pools) ? T.pools : [];
+      const wOf = a => a && (a.wallet || a.address || a.owner);
+      const set = o => new Set((o && Array.isArray(o.wallets) ? o.wallets : []).map(wOf).filter(Boolean));
+      const top = acc.slice(0, 100).map(a => ({ w: wOf(a), pct: num(a.percentage, 0, 100), usd: a.value && typeof a.value.usd === 'number' ? a.value.usd : null, amt: typeof a.amount === 'number' ? a.amount : null })).filter(x => x.w);
+      const ws = top.map(x => x.w);
+      const [ps, sm] = await Promise.all([stCall(env, key, '/v2/pnl/tokens/' + mint + '/positions/batch', { wallets: ws }), stCall(env, key, '/v2/pnl/wallets/batch', { wallets: ws })]);
+      const pos = {}; for (const x of (ps.j && (ps.j.positions || ps.j.data)) || []) { const w = x && (x.wallet || x.owner); if (w) pos[w] = x; }
+      const sum = {}; for (const x of (sm.j && (sm.j.wallets || sm.j.data)) || []) if (x && x.wallet) sum[x.wallet] = x;
+      const creator = (tk.creation && tk.creation.creator) || tk.creator || T.creator || (pools.find(p => p && p.deployer) || {}).deployer || null;
+      const poolIds = new Set(pools.flatMap(p => [p && p.poolId, p && p.curve, p && p.bondingCurve]).filter(Boolean));
+      const sn = set(r.snipers), ins = set(r.insiders), bun = set(r.bundlers), T0 = now();
+      const ms = x => typeof x === 'number' && x > 0 ? (x > 1e12 ? Math.floor(x / 1000) : x) : null;
+      const rows = top.map(x => {
+        const P = pos[x.w], S = sum[x.w], id = (S && S.identity) || (P && P.identity) || {}, cur = (P && P.current) || {}, tm = (P && P.timing) || {};
+        const first = ms((S && S.summary && S.summary.timing || {}).firstTrade);
+        const inv = P && typeof P.invested === 'number' ? P.invested : null, tot = P && P.pnl && typeof P.pnl.total === 'number' ? P.pnl.total : null;
+        const tags = [];
+        if (poolIds.has(x.w) || id.pool) tags.push('pool');
+        if (creator && x.w === creator) tags.push('dev');
+        if (bun.has(x.w)) tags.push('bundle'); if (sn.has(x.w)) tags.push('sniper'); if (ins.has(x.w)) tags.push('fishy');
+        if (first && T0 - first < 7 * 86400) tags.push('fresh');
+        return { w: x.w, pct: x.pct, usd: x.usd, tags, stKol: id.type === 'kol', name: id.name || '', x: (id.twitter || '').replace(/^@/, '').replace(/^https?:\/\/(x|twitter)\.com\//, ''),
+          avg: typeof cur.avgCost === 'number' ? cur.avgCost : null, pnl: inv > 0 && tot != null ? Math.round(tot / inv * 1000) / 10 : null, since: ms(tm.firstBuy) || ms(tm.firstTrade) };
+      });
+      H = { total: typeof ho.j.total === 'number' ? ho.j.total : typeof T.holders === 'number' ? T.holders : null, top10: typeof r.top10 === 'number' ? r.top10 : null,
+        dev: r.dev && typeof r.dev.percentage === 'number' ? r.dev.percentage : null, creator, price: (pools[0] && pools[0].price && pools[0].price.usd) || null, mc: (pools[0] && pools[0].marketCap && pools[0].marketCap.usd) || null,
+        pnlOk: !!ps.j, ageOk: !!sm.j, rows };
+      await cachePut(env, 'h:' + mint, H);
+    }
+    // our labels (site KOL / smart + your own wallets) on top of Solana Tracker's
+    const ws = H.rows.map(x => x.w), mine = {}, site = {};
+    for (let i = 0; i < ws.length; i += 90) { const part = ws.slice(i, i + 90), ph = part.map(() => '?').join(',');
+      for (const r2 of (await DB.prepare(`SELECT wallet, kind, name, handle FROM site_wallets WHERE hidden = 0 AND wallet IN (${ph})`).bind(...part).all()).results || []) site[r2.wallet] = r2;
+      if (u) for (const r2 of (await DB.prepare(`SELECT wallet, kind, name FROM user_wallets WHERE user_id = ? AND wallet IN (${ph})`).bind(u.id, ...part).all()).results || []) mine[r2.wallet] = r2; }
+    const metas = await metaGet(env, [mint]), v = view(mint, metas[mint] || {}, 3600);
+    const mc = v.mc ?? H.mc, price = v.price ?? H.price, supply = mc && price ? mc / price : null, t2 = now();
+    const rows = H.rows.map(x => { const sw = follow ? site[x.w] : null, mw = mine[x.w];
+      const kind = sw ? sw.kind : mw ? (mw.kind || 'smart') : x.stKol ? 'kol' : null;
+      const tags = [...(kind ? [kind] : []), ...x.tags];
+      return { w: x.w, pct: x.pct, usd: x.usd, tags, tag: tags.includes('pool') ? 'pool' : tags[0] || null, name: (sw && sw.name) || (mw && mw.name) || x.name, x: (sw && sw.handle) || x.x,
+        entry: x.avg && supply ? Math.round(x.avg * supply) : null, pnl: x.pnl, hold: x.since ? Math.max(0, t2 - x.since) : null, tracked: !!(sw || mw) };
+    });
+    const cnt = k => rows.filter(x => x.tags.includes(k)).length;
+    return json(req, { ok: true, plan, total: H.total, top10: H.top10, dev: H.dev, creator: H.creator, pnlOk: H.pnlOk, ageOk: H.ageOk,
+      fresh: H.ageOk ? cnt('fresh') : null, groups: { kols: rows.filter(x => x.tags.includes('kol') || x.tags.includes('smart')).length, bundle: cnt('bundle'), sniper: cnt('sniper'), fresh: cnt('fresh'), fishy: cnt('fishy'), dev: cnt('dev') }, rows });
+  }
+  // ---- every trader of this token (Solana Tracker top traders): invested, profit, still holding ----
+  if (path === '/api/token/traders') {
+    const mint = q.get('mint') || '';
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) return fail(req, 400, 'Not a valid token');
+    let L = await cacheGet(env, 'tt:' + mint, 180);
+    if (!L) { const key = await getKey(env, 'stracker'); if (!key) return json(req, { ok: true, none: 'Trader data needs a Solana Tracker key', traders: [] });
+      const r = await stCall(env, key, '/top-traders/' + mint); if (r.s === 429) return json(req, { ok: true, none: 'Solana Tracker is busy — try again in a few seconds', traders: [] });
+      const A = r.j ? (Array.isArray(r.j) ? r.j : r.j.traders || r.j.data || []) : [];
+      const n = x => typeof x === 'number' && isFinite(x) ? x : null;
+      L = A.slice(0, 100).map(x => x && x.wallet ? { w: x.wallet, inv: n(x.total_invested), pnl: n(x.total), real: n(x.realized), unreal: n(x.unrealized), holding: n(x.holding) || 0 } : null).filter(Boolean);
+      if (r.j) await cachePut(env, 'tt:' + mint, L); }
+    const ws = L.map(x => x.w), lab = {};
+    for (let i = 0; i < ws.length; i += 90) { const part = ws.slice(i, i + 90), ph = part.map(() => '?').join(',');
+      if (follow) for (const r2 of (await DB.prepare(`SELECT wallet, kind, name, handle FROM site_wallets WHERE hidden = 0 AND wallet IN (${ph})`).bind(...part).all()).results || []) lab[r2.wallet] = r2;
+      if (u) for (const r2 of (await DB.prepare(`SELECT wallet, kind, name FROM user_wallets WHERE user_id = ? AND wallet IN (${ph})`).bind(u.id, ...part).all()).results || []) if (!lab[r2.wallet]) lab[r2.wallet] = r2; }
+    return json(req, { ok: true, plan, traders: L.map(x => ({ ...x, pct: x.inv > 0 && x.pnl != null ? Math.round(x.pnl / x.inv * 1000) / 10 : null, kind: lab[x.w] ? lab[x.w].kind || 'smart' : null, name: lab[x.w] ? lab[x.w].name || '' : '', x: lab[x.w] ? lab[x.w].handle || '' : '' })) });
+  }
+  // ---- other tokens made by this token's creator ----
+  if (path === '/api/token/devtokens') {
+    const mint = q.get('mint') || '';
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) return fail(req, 400, 'Not a valid token');
+    const H = await cacheGet(env, 'h:' + mint, 86400), dev = H && H.creator;
+    if (!dev) return json(req, { ok: true, dev: null, tokens: [] });
+    let D = await cacheGet(env, 'd:' + dev, 1800);
+    if (!D) { const key = await getKey(env, 'stracker'); if (!key) return json(req, { ok: true, dev, tokens: [] });
+      const r = await stCall(env, key, '/deployer/' + dev); const L = r.j ? (Array.isArray(r.j) ? r.j : r.j.tokens || r.j.data || []) : [];
+      const sec = x => typeof x === 'number' ? (x > 1e12 ? Math.floor(x / 1000) : x) : typeof x === 'string' && Date.parse(x) ? Math.floor(Date.parse(x) / 1000) : null;
+      D = { tokens: L.slice(0, 100).map(x => { const t0 = x && (x.token || x); return t0 && { mint: t0.mint || t0.address, sym: t0.symbol || '', name: t0.name || '', img: t0.image || null,
+        mc: typeof (x.marketCap ?? t0.marketCap) === 'number' ? (x.marketCap ?? t0.marketCap) : x.marketCap && x.marketCap.usd || null, created: sec(x.createdAt ?? t0.createdAt ?? (t0.creation && t0.creation.created_time)) }; }).filter(x => x && x.mint && x.mint !== mint), ok: r.s === 200 };
+      if (D.ok) await cachePut(env, 'd:' + dev, D); }
+    return json(req, { ok: true, dev, tokens: D.tokens });
+  }
+  // ---- one holder: position in this token, hold time, total worth, win rate 1d / 7d / 30d ----
+  if (path === '/api/holder') {
+    const w = q.get('wallet') || '', mint = q.get('mint') || '';
+    if (!isWallet(w)) return fail(req, 400, 'Not a valid wallet');
+    if (mint && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) return fail(req, 400, 'Not a valid token');
+    const key = await getKey(env, 'stracker'), t2 = now();
+    const ms = x => typeof x === 'number' && x > 0 ? (x > 1e12 ? Math.floor(x / 1000) : x) : null;
+    let W = await cacheGet(env, 'w:' + w, 600);
+    if (!W && key) { const r = await stCall(env, key, '/v2/pnl/wallets/' + w + '/positions?period=30d&limit=200&sort=last_trade');
+      const L = r.j ? r.j.positions || r.j.data || [] : [];
+      W = { ok: !!r.j, id: r.j && r.j.identity ? { name: r.j.identity.name || '', x: String(r.j.identity.twitter || '').replace(/^@/, ''), type: r.j.identity.type || '' } : null,
+        closed: L.filter(p => p && p.counts && p.counts.sells > 0).map(p => ({ t: ms(p.timing && (p.timing.lastSell || p.timing.lastTrade)), win: p.pnl && p.pnl.realized > 0 })) };
+      if (W.ok) await cachePut(env, 'w:' + w, W); }
+    let P = null;
+    if (mint && key) { P = await cacheGet(env, 'p:' + w + ':' + mint, 120);
+      if (!P) { const r = await stCall(env, key, '/v2/pnl/wallets/' + w + '/tokens/' + mint); const x = r.j && (r.j.position || r.j);
+        P = x && (x.pnl || x.current) ? { inv: x.invested ?? null, real: x.pnl ? x.pnl.realized ?? null : null, unreal: x.pnl ? x.pnl.unrealized ?? null : null, total: x.pnl ? x.pnl.total ?? null : null,
+          val: x.current ? x.current.value ?? null : null, avg: x.current ? x.current.avgCost ?? null : null, bal: x.current ? x.current.balance ?? null : null,
+          first: ms(x.timing && (x.timing.firstBuy || x.timing.firstTrade)), buys: x.counts ? x.counts.buys ?? null : null, sells: x.counts ? x.counts.sells ?? null : null } : { none: true };
+        await cachePut(env, 'p:' + w + ':' + mint, P); } }
+    const win = d => { if (!W || !W.ok) return null; const L = W.closed.filter(c => c.t && t2 - c.t <= d * 86400); return { n: L.length, rate: L.length ? Math.round(100 * L.filter(c => c.win).length / L.length) : null }; };
+    const px = await solPrice(); let worth = await DB.prepare('SELECT sol, t FROM wallet_worth WHERE wallet = ?').bind(w).first();
+    if ((!worth || t2 - worth.t > 1800) && px.usd) { const hk = await getKey(env, 'helius'); if (hk) { try { worth = { sol: await walletWorth(env, hk, w, px), t: t2 }; } catch (e) { } } }
+    let entry = null; if (P && P.avg) { const metas = await metaGet(env, [mint]), v = view(mint, metas[mint] || {}, 3600), Hc = await cacheGet(env, 'h:' + mint, 86400) || {};
+      const mc = v.mc ?? Hc.mc, pr = v.price ?? Hc.price; if (mc && pr) entry = Math.round(P.avg * mc / pr); }
+    const sw = await DB.prepare('SELECT kind, name, handle FROM site_wallets WHERE wallet = ? AND hidden = 0').bind(w).first();
+    const mw = u ? await DB.prepare('SELECT kind, name FROM user_wallets WHERE user_id = ? AND wallet = ?').bind(u.id, w).first() : null;
+    const used = u ? (await DB.prepare('SELECT COUNT(*) n FROM user_wallets WHERE user_id = ?').bind(u.id).first()).n : 0;
+    return json(req, { ok: true, plan, wallet: w, id: W && W.id, site: sw || null, mine: mw || null, owner: !!(u && isOwner(u, s)), used, limit: walletLimit(s, full),
+      pos: P && !P.none ? { ...P, entry, pnlPct: P.inv > 0 && P.total != null ? Math.round(P.total / P.inv * 1000) / 10 : null, hold: P.first ? t2 - P.first : null } : null,
+      worth: worth ? Math.round(worth.sol * 10) / 10 : null, win: { d1: win(1), d7: win(7), d30: win(30) }, noKey: !key });
+  }
+  // ---- track a wallet: owner → main list (everyone sees it), others → their own list (Free 5, paid unlimited) ----
+  if (path === '/api/track' && req.method === 'POST') {
+    if (!u) return fail(req, 401, 'Sign in to track wallets');
+    if (!isWallet(b.wallet)) return fail(req, 400, 'Not a valid wallet');
+    const kind = b.kind === 'kol' ? 'kol' : 'smart', name = String(b.name || '').trim().slice(0, 40), handle = String(b.handle || '').replace(/^@/, '').trim().slice(0, 30);
+    if (isOwner(u, s)) {
+      await DB.prepare(`INSERT INTO site_wallets(wallet, name, handle, kind, source, hidden, added) VALUES(?, ?, ?, ?, 'holders', 0, ?) ON CONFLICT(wallet) DO UPDATE SET kind = excluded.kind, hidden = 0,
+        name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE site_wallets.name END, handle = CASE WHEN excluded.handle <> '' THEN excluded.handle ELSE site_wallets.handle END`).bind(b.wallet, name, handle, kind, t).run();
+      await logEvent(env, 'info', 'wallets', `Wallet ${short4(b.wallet)} added as ${kind === 'kol' ? 'KOL' : 'smart'}${name ? ' (' + name + ')' : ''} from a token's holders`);
+      if (MEM.base) MEM.base.clear(); hookLater(env, s, later);
+      return json(req, { ok: true, where: 'site', kind });
+    }
+    const lim = walletLimit(s, full), have = await DB.prepare('SELECT 1 FROM user_wallets WHERE user_id = ? AND wallet = ?').bind(u.id, b.wallet).first();
+    if (!have) { const n = (await DB.prepare('SELECT COUNT(*) n FROM user_wallets WHERE user_id = ?').bind(u.id).first()).n;
+      if (lim != null && n >= lim) return json(req, { ok: false, full: true, limit: lim, error: `Free tracks up to ${lim} wallets — get a plan for unlimited` }, 403); }
+    await DB.prepare(`INSERT INTO user_wallets(user_id, wallet, name, handle, kind, added) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, wallet) DO UPDATE SET kind = excluded.kind,
+      name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE user_wallets.name END`).bind(u.id, b.wallet, name, handle, kind, t).run();
+    if (!have) hookLater(env, s, later);
+    return json(req, { ok: true, where: 'mine', kind });
+  }
+
   // ---- saved filters (kept on the account) ----
   if (path === '/api/prefs') {
     if (!u) return fail(req, 401, 'Sign in to save filters');
@@ -1000,16 +1197,16 @@ async function publicApi(req, env, path, s, u, full, later) {
   }
   // ---- the user's own wallets ----
   if (!u) return fail(req, 401, 'Sign in to add your own wallets');
-  const limit = full ? +s.paid_wallets || 4000 : +s.free_wallets || 10;
+  const limit = walletLimit(s, full) ?? Infinity;
   if (path === '/api/wallets' && req.method === 'GET') {
     const rows = (await DB.prepare('SELECT wallet, name, handle, kind, added FROM user_wallets WHERE user_id = ? ORDER BY added DESC').bind(u.id).all()).results || [];
-    return json(req, { ok: true, plan, limit, used: rows.length, follow: follow ? 1 : 0, wallets: rows });
+    return json(req, { ok: true, plan, limit: limit === Infinity ? null : limit, used: rows.length, follow: follow ? 1 : 0, wallets: rows });
   }
   if (path === '/api/wallets/add' && req.method === 'POST') {
     const { list, bad } = parseWallets(b.text);
     const have = new Set(((await DB.prepare('SELECT wallet FROM user_wallets WHERE user_id = ?').bind(u.id).all()).results || []).map(r => r.wallet));
     const fresh = list.filter(x => !have.has(x.wallet)), room = Math.max(0, limit - have.size), take = fresh.slice(0, room);
-    const res = { add: take.length, dup: list.length - fresh.length, bad, over: fresh.length - take.length, limit, used: have.size + take.length };
+    const res = { add: take.length, dup: list.length - fresh.length, bad, over: fresh.length - take.length, limit: limit === Infinity ? null : limit, used: have.size + take.length };
     if (b.dry) return json(req, { ok: true, preview: res });
     for (let i = 0; i < take.length; i += 50)
       await DB.batch(take.slice(i, i + 50).map(x => DB.prepare('INSERT OR IGNORE INTO user_wallets(user_id, wallet, name, handle, kind, added) VALUES(?, ?, ?, ?, ?, ?)').bind(u.id, x.wallet, x.name, x.handle, x.kind, t)));

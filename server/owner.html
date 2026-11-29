@@ -993,7 +993,7 @@ function More() {
    <div class="sec">Account</div>
    <div class="cd" style="padding:2px 16px"><div class="row"><div class="sq" style="background:#5e5ce6;border-radius:50%">${esc((me.email || me.wallet || '?')[0].toUpperCase())}</div><div class="rl"><div>${esc(me.email || short(me.wallet))}</div><div class="mu">Owner</div></div></div>
     <div class="row tap" id="so" style="margin:0 -16px;padding:9px 16px;color:var(--er)"><div class="sq" style="background:#ff453a">${svg('out')}</div><span style="flex:1">Sign out</span></div></div>
-   <div class="mu3 center" style="margin-top:18px">Holder Scan owner · server v25</div>`;
+   <div class="mu3 center" style="margin-top:18px">Holder Scan owner · server v28</div>`;
   $('#so').onclick = signOut;
 }
 
@@ -1187,7 +1187,7 @@ async function Site() {
    <div class="row"><div class="rl"><div>Prices (SOL)</div><div class="mu">${PLANS_ORDER.map(k => s.prices[k]).join(' · ')} — 1m · 3m · 6m · 12m · lifetime</div></div><button class="lk" id="e_pr">Edit</button></div>
    <div class="row"><div class="rl"><div>Founder spots</div><div class="mu">${s.founder_max} lifetime plans</div></div><button class="lk" id="e_fm">Edit</button></div>
    <div class="row"><div class="rl"><div>Free plan</div><div class="mu">${s.free_tokens} tokens per section · ${s.free_wallets} wallets</div></div><button class="lk" id="e_fr">Edit</button></div>
-   <div class="row"><div class="rl"><div>Paid plan</div><div class="mu">${fmt(s.paid_wallets)} wallets · all filters</div></div><button class="lk" id="e_pw">Edit</button></div></div>
+   <div class="row"><div class="rl"><div>Paid plan</div><div class="mu">${+s.paid_wallets > 0 ? fmt(s.paid_wallets) : 'Unlimited'} wallets · all filters</div></div><button class="lk" id="e_pw">Edit</button></div></div>
   <div class="cd"><div class="hd"><span class="ht">Owner access</span><span class="pl ${fresh ? 'ok' : 'ne'}">${fresh ? 'Can change now' : 'Needs fresh sign-in'}</span></div>
    <div class="row"><div class="rl"><div>Owner wallets</div><div class="mu">${esc(s.owner_wallets.split(/[\s,]+/).filter(Boolean).map(short).join(', '))}</div></div><button class="lk" id="e_ow">Edit</button></div>
    <div class="row"><div class="rl"><div>Owner Gmail</div><div class="mu">${esc(s.owner_emails || 'Not set')}</div></div><button class="lk" id="e_oe">Edit</button></div>
@@ -1204,7 +1204,7 @@ async function Site() {
   });
   $('#e_an').onclick = () => editSetting('announce', 'Announcement bar', s.announce, 'Shown at the top of the site. Leave empty to hide. Max 140 characters.');
   $('#e_fm').onclick = () => editSetting('founder_max', 'Founder spots', s.founder_max, 'How many lifetime plans can be sold.', 'number');
-  $('#e_pw').onclick = () => editSetting('paid_wallets', 'Paid plan wallet limit', s.paid_wallets, 'Most wallets a paid user can track.', 'number');
+  $('#e_pw').onclick = () => editSetting('paid_wallets', 'Paid plan wallet limit', s.paid_wallets, 'Most wallets a paid user can track. 0 = unlimited.', 'number');
   $('#e_ow').onclick = () => editSetting('owner_wallets', 'Owner wallets', s.owner_wallets, 'Comma-separated. Your main wallet in the server code always stays an owner.');
   $('#e_oe').onclick = () => editSetting('owner_emails', 'Owner Gmail', s.owner_emails, 'The Google account(s) allowed in. Comma-separated.');
   $('#e_gc').onclick = () => editSetting('google_client_id', 'Google sign-in ID', s.google_client_id, 'From Google Cloud → Credentials → OAuth client ID (Web). Ends with .apps.googleusercontent.com. Add this page\'s address as an authorised JavaScript origin.');
