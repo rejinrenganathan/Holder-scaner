@@ -9,7 +9,7 @@
 // the plan price to the payment wallet with that key attached. The server finds the transfer by the key on Helius, checks recipient,
 // exact amount, confirmation and that the signature was never used before, then turns the plan on. A cron re-checks every 5 minutes.
 
-const API_V = 23;
+const API_V = 24;
 // Owner wallet(s) — always allowed into the dashboard. More owners can be added in Site control.
 const OWNER_WALLETS = 'CZQkA9JszBPP7x2LescrtZwh1LGoxZwnW68wLbdFPz93';
 // Sites allowed to call this API from a browser
@@ -463,10 +463,19 @@ async function syncHook(env, origin) {
 
 // SOL price (CoinGecko, no key) — remembered for 5 minutes
 let PX = { t: 0, usd: null };
+// SOL price in USD: CoinGecko often refuses Cloudflare servers, so Jupiter and DexScreener are backups
 async function solPrice() {
-  if (Date.now() - PX.t < 300000) return PX;
-  try { const r = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd', { headers: { accept: 'application/json' } });
-    const j = r.ok ? await r.json() : null; if (j && j.solana) PX = { t: Date.now(), usd: j.solana.usd ?? null }; } catch (e) { }
+  if (PX.usd && Date.now() - PX.t < 300000) return PX;
+  if (!PX.usd && Date.now() - (PX.tried || 0) < 30000) return PX;
+  PX.tried = Date.now();
+  const ok = v => typeof v === 'number' && isFinite(v) && v > 1 && v < 100000;
+  const J = async u => { try { const r = await fetch(u, { headers: { accept: 'application/json' } }); return r.ok ? await r.json().catch(() => null) : null; } catch (e) { return null; } };
+  const SOLM = 'So11111111111111111111111111111111111111112';
+  let usd = null, j;
+  j = await J('https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd'); if (j && j.solana && ok(+j.solana.usd)) usd = +j.solana.usd;
+  if (!usd) { j = await J('https://lite-api.jup.ag/price/v3?ids=' + SOLM); const x = j && (j[SOLM] || (j.data && j.data[SOLM])); const v = x && +(x.usdPrice ?? x.price); if (ok(v)) usd = v; }
+  if (!usd) { j = await J('https://api.dexscreener.com/tokens/v1/solana/' + SOLM); if (Array.isArray(j)) { const best = j.filter(p => p && p.baseToken && p.baseToken.address === SOLM && /^(USDC|USDT)$/.test((p.quoteToken || {}).symbol || '')).sort((a, b) => ((b.liquidity || {}).usd || 0) - ((a.liquidity || {}).usd || 0))[0]; const v = best && +best.priceUsd; if (ok(v)) usd = v; } }
+  if (usd) PX = { t: Date.now(), usd, tried: PX.tried };
   return PX;
 }
 
@@ -929,26 +938,30 @@ async function publicApi(req, env, path, s, u, full, later) {
       const holding = r.bamt > 0 ? (r.bamt - r.samt) / r.bamt > 0.5 : r.sn === 0;
       const entry = supply && px.usd && r.bamt > 0 && r.bsolA > 0 ? Math.round((r.bsolA / r.bamt) * px.usd * supply) : null;
       const pnl = !holding && r.ssol > 0 ? (r.ssol / r.bsol - 1) * 100 : entry && v.mc ? (v.mc / entry - 1) * 100 : null;
-      return { w: r.wallet, kind: r.uname != null && !r.kind ? 'mine' : r.kind, name: r.name || r.uname || '', x: r.handle || '', sol: Math.round(r.bsol * 100) / 100, ts: r.first, holding, entry, pnl: pnl == null ? null : Math.round(pnl * 10) / 10 };
+      const left = Math.max(0, (r.bamt || 0) - (r.samt || 0)), nowSol = holding && left > 0 && v.price && px.usd ? Math.round(left * v.price / px.usd * 100) / 100 : null;
+      return { w: r.wallet, kind: r.uname != null && !r.kind ? 'mine' : r.kind, name: r.name || r.uname || '', x: r.handle || '', sol: Math.round(r.bsol * 100) / 100, ts: r.first, holding, entry, pnl: pnl == null ? null : Math.round(pnl * 10) / 10,
+        now: nowSol, got: !holding && r.ssol > 0 ? Math.round(r.ssol * 100) / 100 : null };
     });
     // full wallet worth (SOL + priced tokens) from Helius DAS, cached 30 min per wallet
     const want = list.map(x => x.w), worth = {};
     if (want.length) { const ph = want.map(() => '?').join(','); for (const r of (await DB.prepare(`SELECT wallet, sol, t FROM wallet_worth WHERE wallet IN (${ph})`).bind(...want).all()).results || []) worth[r.wallet] = r; }
     const stale = want.filter(w => !worth[w] || t - worth[w].t > 1800);
-    const key = await getKey(env, 'helius');
-    if (key && stale.length && px.usd) {
+    const key = await getKey(env, 'helius'); let busy = false;
+    if (key && stale.length && px.usd) { busy = true;
       const fetchW = async w => { const r2 = await rpc(env, key, 'getAssetsByOwner', { ownerAddress: w, page: 1, limit: 1000, displayOptions: { showFungible: true, showNativeBalance: true } });
         const nb = (r2 && r2.nativeBalance) || {}; let usd = 0;
         for (const it of (r2 && r2.items) || []) { const p2 = it && it.token_info && it.token_info.price_info; if (p2 && typeof p2.total_price === 'number' && isFinite(p2.total_price)) usd += p2.total_price; }
         const solAmt = (nb.lamports || 0) / 1e9 + usd / px.usd; await DB.prepare('INSERT INTO wallet_worth(wallet, sol, t) VALUES(?, ?, ?) ON CONFLICT(wallet) DO UPDATE SET sol = excluded.sol, t = excluded.t').bind(w, solAmt, now()).run(); return solAmt; };
       const T0 = Date.now(); let i = 0;
-      for (; i < stale.length && Date.now() - T0 < 6000; i++) { try { worth[stale[i]] = { sol: await fetchW(stale[i]), t: now() }; } catch (e) { break; } if (!globalThis.__FAST_TEST) await sleep(520); }
+      for (; i < stale.length && Date.now() - T0 < 6000; i++) { try { worth[stale[i]] = { sol: await fetchW(stale[i]), t: now() }; } catch (e) {
+          busy = false; if (Date.now() - (MEM.worthErr || 0) > 3600000) { MEM.worthErr = Date.now(); later(logEvent(env, 'warn', 'wallets', 'Wallet worth lookup failed: ' + String(e.message || e).slice(0, 160), 'Check the Helius key and plan (More → API keys)')); } break; }
+        if (!globalThis.__FAST_TEST) await sleep(520); }
       const rest = stale.slice(i); if (rest.length) later((async () => { for (const w of rest.slice(0, 40)) { try { await fetchW(w); } catch (e) { return; } if (!globalThis.__FAST_TEST) await sleep(520); } })());
     }
     for (const x of list) x.worth = worth[x.w] ? Math.round(worth[x.w].sol * 10) / 10 : null;
     const vis = full ? list : list.slice(0, 3);
     const ok = list.filter(x => x.pnl != null), ws = list.filter(x => x.worth != null);
-    return json(req, { ok: true, plan, wallets: vis, locked: list.length - vis.length, pending: list.some(x => x.worth == null) && !!key,
+    return json(req, { ok: true, plan, wallets: vis, locked: list.length - vis.length, pending: busy && list.some(x => x.worth == null),
       sum: { n: list.length, kol: list.filter(x => x.kind === 'kol').length, smart: list.filter(x => x.kind === 'smart').length, sol: Math.round(list.reduce((a, x) => a + x.sol, 0) * 100) / 100,
         holding: list.filter(x => x.holding).length, pnl: ok.length ? Math.round(ok.reduce((a, x) => a + x.pnl, 0) / ok.length * 10) / 10 : null,
         worth: ws.length ? Math.round(ws.reduce((a, x) => a + x.worth, 0)) : null, avgWorth: ws.length ? Math.round(ws.reduce((a, x) => a + x.worth, 0) / ws.length) : null },
