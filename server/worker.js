@@ -9,7 +9,7 @@
 // the plan price to the payment wallet with that key attached. The server finds the transfer by the key on Helius, checks recipient,
 // exact amount, confirmation and that the signature was never used before, then turns the plan on. A cron re-checks every 5 minutes.
 
-const API_V = 29;
+const API_V = 30;
 // Owner wallet(s) — always allowed into the dashboard. More owners can be added in Site control.
 const OWNER_WALLETS = 'CZQkA9JszBPP7x2LescrtZwh1LGoxZwnW68wLbdFPz93';
 // Sites allowed to call this API from a browser
@@ -30,7 +30,7 @@ const PLANS = { m1: { name: '1 month', days: 30 }, m3: { name: '3 months', days:
 const DEFAULTS = {
   site_live: '1', signups: '1', payments: '0', founder: '1', alerts: '1', announce: '',
   prices: JSON.stringify({ m1: 2, m3: 5, m6: 9, m12: 15, lifetime: 30 }), founder_max: '100',
-  free_tokens: '4', free_wallets: '5', paid_wallets: '0',   // paid_wallets 0 = unlimited
+  free_tokens: '4', free_wallets: '5', paid_wallets: '0', devrules: '',   // paid_wallets 0 = unlimited
   pay_wallet: OWNER_WALLETS.split(',')[0], owner_wallets: OWNER_WALLETS, owner_emails: '', google_client_id: '',
   hook_id: '', hook_secret: '', hook_url: '', hook_count: '0', hook_synced: '0', hook_err: '', hook_dirty: '0', lps: '{}', lp_seen: '{}', rules: '{}'
 };
@@ -1602,6 +1602,7 @@ async function owner(req, env, route, s, se, later) {
       let val = v;
       if (['site_live', 'signups', 'payments', 'founder', 'alerts'].includes(k)) val = v === true || v === '1' || v === 1 ? '1' : '0';
       if (['founder_max', 'free_tokens', 'free_wallets', 'paid_wallets'].includes(k)) { val = Math.round(Number(v)); if (!(val >= 0 && val <= 1e6)) return fail(req, 400, 'Enter a number'); }
+      if (k === 'devrules') { val = typeof v === 'string' ? v : JSON.stringify(v); if (val.length > 8000) return fail(req, 400, 'Rules too long'); try { JSON.parse(val || '{}'); } catch (e) { return fail(req, 400, 'Rules are not valid'); } }
       if (k === 'prices') {
         const p = typeof v === 'string' ? JSON.parse(v) : v;
         for (const pk of Object.keys(PLANS)) if (!(Number(p[pk]) > 0 && Number(p[pk]) < 10000)) return fail(req, 400, 'Every price must be a number above 0');
@@ -1954,7 +1955,11 @@ async function owner(req, env, route, s, se, later) {
     return json(req, { ok: true, total: total.n, rows, summary: { total: sum.total || 0, kol: sum.kol || 0, smart: sum.smart || 0, dev: sum.dev || 0, hidden: sum.hidden || 0 } });
   }
   if (route === 'wallets/add' && req.method === 'POST') {
-    const { list, bad } = parseWallets(b.text);
+    // items = [{ wallet, name, handle, kind }] (names kept exactly, e.g. "MIG2 dev"), or text lines
+    const { list, bad } = Array.isArray(b.items) ? (() => { const out = [], seen = new Set(); let nb = 0;
+      for (const x of b.items.slice(0, 20000)) { const w = x && String(x.wallet || '').trim(); if (!isWallet(w)) { nb++; continue; } if (seen.has(w)) continue; seen.add(w);
+        out.push({ wallet: w, name: String(x.name || '').replace(/\s+/g, ' ').trim().slice(0, 40), handle: String(x.handle || '').replace(/^@/, '').trim().slice(0, 30), kind: ['kol', 'smart', 'dev'].includes(x.kind) ? x.kind : 'smart' }); }
+      return { list: out, bad: nb }; })() : parseWallets(b.text);
     if (list.length > 20000) return fail(req, 400, 'Too many lines at once — split into files of 20,000');
     const existing = new Set();
     for (let i = 0; i < list.length; i += 90) {
@@ -1966,7 +1971,7 @@ async function owner(req, env, route, s, se, later) {
     const fresh = list.filter(x => !existing.has(x.wallet));
     const res = { add: fresh.length, dup: list.length - fresh.length, bad, kol: fresh.filter(x => x.kind === 'kol').length, smart: fresh.filter(x => x.kind === 'smart').length, dev: fresh.filter(x => x.kind === 'dev').length };
     if (b.dry) return json(req, { ok: true, preview: res });
-    const src = ['manual', 'upload', 'leaderboard', 'lab', 'addon', 'suggestion'].includes(b.source) ? b.source : 'manual';
+    const src = ['manual', 'upload', 'leaderboard', 'lab', 'addon', 'suggestion', 'topdevs'].includes(b.source) ? b.source : 'manual';
     for (let i = 0; i < fresh.length; i += 50)
       await DB.batch(fresh.slice(i, i + 50).map(x => DB.prepare('INSERT OR IGNORE INTO site_wallets(wallet, name, handle, kind, source, added) VALUES(?, ?, ?, ?, ?, ?)')
         .bind(x.wallet, x.name, x.handle, x.kind, src, t)));

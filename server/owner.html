@@ -56,6 +56,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .bt{border:0;background:var(--card2);color:var(--acc);border-radius:12px;padding:11px 14px;font-size:16px;font-weight:500;cursor:pointer;text-align:center;min-height:44px;transition:transform .12s,opacity .12s}
 .bt:active{transform:scale(.97);opacity:.8}.bp{background:var(--acc);color:#fff}.bd{color:var(--er)}a.bt{color:var(--acc)}a.bt.bp{color:#fff}
 .bt[disabled]{opacity:.4}.mbt{display:flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;padding:9px 6px;font-size:15px;text-decoration:none}.mbt svg{flex:none}.wide{width:100%;display:block}
+.gold{background:rgba(233,182,59,.16);color:#e9b63b}.ihd2{display:flex;justify-content:space-between;align-items:center;gap:8px}.ihd2 b{font-size:16px}.lk.b{font-weight:600}
 .lk{color:var(--acc);font-size:16px;cursor:pointer;background:none;border:0;padding:8px 0;min-height:40px;text-decoration:none}
 /* segmented + chips */
 .seg{display:flex;background:var(--card);border-radius:10px;padding:2px;margin-bottom:14px;position:relative}
@@ -552,7 +553,7 @@ function drawW() {
     const b = WS.bal[r.wallet];
     return `${sel ? '' : `<div class="swr" data-sw="${r.wallet}"><div class="swa"><button style="background:#ff9f0a" data-swh>${r.hidden ? 'Show' : 'Hide'}</button><button style="background:#ff453a" data-swd>Delete</button></div>`}<div class="row" ${sel ? '' : 'style="margin:0 -16px;padding-left:16px;padding-right:16px"'}>${sel ? `<input type="checkbox" class="ck" data-s="${r.wallet}" ${sel.has(r.wallet) ? 'checked' : ''}>` : ''}
      <div class="rl"><div>${esc(r.name || short(r.wallet))} ${r.handle ? `<span class="mu">@${esc(r.handle)}</span>` : ''}</div>
-      <div class="mu">${r.name ? short(r.wallet) + ' · ' : ''}${b == null ? '' : tier(b) + b.toLocaleString('en-US', { maximumFractionDigits: 1 }) + ' SOL · '}added ${ago(r.added)}</div></div>
+      <div class="mu">${r.name ? short(r.wallet) + ' · ' : ''}${b == null ? '' : tier(b) + b.toLocaleString('en-US', { maximumFractionDigits: 1 }) + ' SOL · '}${r.source === 'topdevs' ? 'from Top devs · ' : r.source === 'holders' ? 'from a token · ' : ''}added ${ago(r.added)}</div></div>
      <span class="pl ${r.hidden ? 'wa' : r.kind === 'kol' ? 'ac' : r.kind === 'dev' ? 'ok' : 'ne'}">${r.hidden ? 'Hidden' : r.kind === 'kol' ? 'KOL' : r.kind === 'dev' ? 'Dev' : 'Smart'}</span>
      ${sel ? '' : `<button class="dots" data-m="${r.wallet}" aria-label="More">${svg('dots')}</button>`}</div>${sel ? '' : '</div>'}`;
   }).join('');
@@ -676,8 +677,8 @@ function lbRow(o, src, per) {
     av: [r.avatar, r.twitter_avatar, r.profile_image, r.avatar_url, r.image].find(u => typeof u === 'string' && /^https:\/\//.test(u)) || '' };
 }
 const lbBot = (tags, extra) => !!extra || (tags || []).some(t => BOT_RX.test(String(t)));
-const LBS = [['axiom', '⚡ Axiom traders', 'Solana Tracker'], ['st', '🌐 All Solana traders', 'Solana Tracker'], ['pf', '🟢 Pump.fun winners', 'Winner Lab'], ['birdeye', '🦅 Birdeye top', 'Birdeye key'], ['gmgn', '🟢 GMGN', 'snapshot'], ['kolscan', '👑 Kolscan KOLs', 'snapshot']];
-const lbGrp = s => s === 'axiom' || s === 'st' ? 'st' : s === 'pf' ? 'pf' : s === 'birdeye' ? 'be' : s === 'gmgn' ? 'gm' : 'ks';
+const LBS = [['axiom', '⚡ Axiom traders', 'Solana Tracker'], ['st', '🌐 All Solana traders', 'Solana Tracker'], ['pf', '🟢 Pump.fun winners', 'Winner Lab'], ['birdeye', '🦅 Birdeye top', 'Birdeye key'], ['gmgn', '🟢 GMGN', 'snapshot'], ['kolscan', '👑 Kolscan KOLs', 'snapshot'], ['devs', '👨‍🍳 Top devs', 'Solana Tracker']];
+const lbGrp = s => s === 'axiom' || s === 'st' ? 'st' : s === 'pf' ? 'pf' : s === 'birdeye' ? 'be' : s === 'gmgn' ? 'gm' : s === 'devs' ? 'st' : 'ks';
 const LB_PRE = {
   st: { consistent: ['🎯 Consistent', { wr: 55, roi: 20, days: 10, closed: 20, one: 40, inv: 500, buyMin: 50, buyMax: 2000, tpd: 100, last: 3, pdays: 50, xOnly: 0, bots: 1, tracked: 1 }],
     copy: ['🐟 Copyable size', { wr: 0, roi: 0, days: 3, closed: 0, one: 0, inv: 0, buyMin: 50, buyMax: 1000, tpd: 50, last: 3, pdays: 0, xOnly: 0, bots: 1, tracked: 1 }],
@@ -716,6 +717,7 @@ async function loadTracked() { try { TRK = new Set((await api('/api/owner/wallet
 function labRead() { return new Promise(res => { try { const q = indexedDB.open('hslab', 1); q.onupgradeneeded = () => { try { q.result.createObjectStore('kv'); } catch (e) { } };
   q.onsuccess = () => { try { const g = q.result.transaction('kv').objectStore('kv').get('last'); g.onsuccess = () => res(g.result || null); g.onerror = () => res(null); } catch (e) { res(null); } }; q.onerror = () => res(null); } catch (e) { res(null); } }); }
 async function lbLoad(more) {
+  if (LBB.src === 'devs') return;
   if (LBB.loading) return; LBB.loading = true; LBB.err = ''; if (!more) { LBSEL.clear(); LBB.rows = []; LBB.more = null; LBB.asOf = 0; LBB.show = 50; } lbDraw();
   const days = { '1d': 1, '7d': 7, '30d': 30, '90d': 90 }[LBB.per] || 7, have = new Set(LBB.rows.map(r => r.w));
   try {
@@ -788,13 +790,15 @@ function lbShown() {
   if (LBB.src === 'gmgn' || LBB.src === 'kolscan') { const key = { pnl: 'pnl', wr: 'wr', trades: 'trades' }[k] || 'pnl'; return rows.sort((a, b) => (b[key] ?? -1e18) - (a[key] ?? -1e18)); }
   return rows;
 }
-const asKol = r => LBB.as !== 'smart' && !!r.x;
+const asKind = r => LBB.as === 'dev' ? 'dev' : LBB.as === 'kol' ? 'kol' : LBB.as === 'smart' ? 'smart' : r.x ? 'kol' : 'smart';
+const asKol = r => asKind(r) === 'kol';
+const KN = { kol: 'KOL', smart: 'Smart', dev: 'Dev' };
 function lineOf(r) { return [r.w, (r.name || '').replace(/[,;|\t@]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40), asKol(r) ? '@' + r.x : 'smart'].filter(Boolean).join(' '); }
 async function lbAddRows(rows) {
   rows = rows.filter(r => !onSite(r.w)); if (!rows.length) return { add: 0, kol: 0, smart: 0 };
-  const j = await api('/api/owner/wallets/add', { body: { text: rows.map(lineOf).join('\n'), source: 'leaderboard' } });
+  const j = await api('/api/owner/wallets/add', { body: { items: rows.map(r => ({ wallet: r.w, name: (r.name || '').replace(/\s+/g, ' ').trim().slice(0, 40), handle: r.x || '', kind: asKind(r) })), source: 'leaderboard' } });
   try { TRK = new Set((await rawApi('/api/owner/wallets/ids')).ids); } catch (e) { }
-  rows.forEach(r => { if (!TRK || TRK.has(r.w)) ADDED.set(r.w, asKol(r) ? 'kol' : 'smart'); }); return j.result;
+  rows.forEach(r => { if (!TRK || TRK.has(r.w)) ADDED.set(r.w, asKind(r)); }); return j.result;
 }
 const kn = v => { v = Math.abs(+v || 0); return v >= 1e6 ? +(v / 1e6).toFixed(1) + 'M' : v >= 1e4 ? Math.round(v / 1e3) + 'K' : v >= 1e3 ? +(v / 1e3).toFixed(1) + 'K' : String(Math.round(v)); };
 const LBSEL = new Set();
@@ -828,8 +832,8 @@ function lbDetails(r) {
    ${row('Average buy', r.avgBuy != null ? usd(r.avgBuy) : '')}${row('Profit from one coin', r.one != null ? Math.round(r.one) + '%' : '')}${row('Profitable days', r.pdays != null ? Math.round(r.pdays) + '%' : '')}
    ${row('Winners', r.wins)}${row('Lifetime profit', r.life != null ? (r.life >= 0 ? '+' : '-') + usd(Math.abs(r.life)) : '')}${row('Style', r.style ? STY[r.style] || r.style : '')}${row('Last trade', r.last ? ago(r.last) : '')}
    ${r.src === 'pf' && (r.coins || []).length ? row('Winning coins', (r.coins || []).slice(0, 4).map(c => esc(c.sym ? '$' + c.sym : short(c.m))).join(', ')) : ''}
-   <div class="g2 mt"><a class="bt" target="_blank" rel="noopener" href="https://gmgn.ai/sol/address/${r.w}">GMGN ↗</a>${st ? '<span class="bt" style="color:var(--tx2)">✓ On site</span>' : `<button class="bt bp" id="ldAdd">＋ Add as ${asKol(r) ? 'KOL' : 'Smart'}</button>`}</div>`, bg => {
-    const b = bg.querySelector('#ldAdd'); if (b) b.onclick = e => act(e.target, async () => { await lbAddRows([r]); closeSheet(); toast(`Added as ${asKol(r) ? 'KOL' : 'Smart'}`); lbDraw(); });
+   <div class="g2 mt"><a class="bt" target="_blank" rel="noopener" href="https://gmgn.ai/sol/address/${r.w}">GMGN ↗</a>${st ? '<span class="bt" style="color:var(--tx2)">✓ On site</span>' : `<button class="bt bp" id="ldAdd">＋ Add as ${KN[asKind(r)]}</button>`}</div>`, bg => {
+    const b = bg.querySelector('#ldAdd'); if (b) b.onclick = e => act(e.target, async () => { await lbAddRows([r]); closeSheet(); toast(`Added as ${KN[asKind(r)]}`); lbDraw(); });
   });
 }
 const lbNum = v => { const m = String(v ?? '').trim().toLowerCase().replace(/[$,%×x\s]|sol/g, '').match(/^(-?\d*\.?\d+)([kmb]?)$/); return m ? +m[1] * ({ k: 1e3, m: 1e6, b: 1e9 }[m[2]] || 1) : 0; };
@@ -894,7 +898,248 @@ function openLab() {
   const onMsg = e => { if (e.origin !== location.origin || !e.data || !e.data.hs) return; if (e.data.hs === 'lab-done' || e.data.hs === 'lab-close') close(); if (e.data.hs === 'lab-added') toast(`${fmt(e.data.n)} wallets added from Winner Lab`); };
   window.addEventListener('message', onMsg); bg.querySelector('#labx').onclick = close;
 }
+// ---------- Top devs: creators of recently migrated tokens, ranked by their real record (Solana Tracker deployer data) ----------
+const DCOND = {   // key: [label, unit, test(dev, value)]
+  mig: ['Migrated tokens at least', '', (d, v) => d.mig >= v], rate: ['Migrate rate at least', '%', (d, v) => d.rate >= v],
+  tmin: ['Tokens made at least', '', (d, v) => d.n >= v], tmax: ['Tokens made at most', '', (d, v) => d.n <= v],
+  last: ['Last launch within', 'days', (d, v) => d.last && DVNOW() - d.last <= v * 86400], lastH: ['Last launch within', 'hours', (d, v) => d.last && DVNOW() - d.last <= v * 3600],
+  first: ['First launch within', 'days', (d, v) => d.first && DVNOW() - d.first <= v * 86400], today: ['Launches in 24 h at most', '', (d, v) => d.day <= v],
+  topMc: ['A token now at least', '$', (d, v) => (d.topMc || 0) >= v],
+  perDay: ['Launches per day over', '', (d, v) => d.perDay > v], tover: ['Tokens made over', '', (d, v) => d.n > v], perHour: ['Launches in 1 hour over', '', (d, v) => d.perHour > v],
+  rateUnder: ['Migrate rate under', '%', (d, v) => d.rate < v], idle: ['No launch in', 'days', (d, v) => !d.last || DVNOW() - d.last > v * 86400], migMax: ['Migrated at most', '', (d, v) => d.mig <= v]
+};
+const DVNOW = () => Date.now() / 1000;
+const DR0 = {
+  good: { consistent: { on: 1, c: { mig: { on: 1, v: 3 }, rate: { on: 1, v: 25 }, tmin: { on: 1, v: 5 }, tmax: { on: 1, v: 50 }, last: { on: 0, v: 7 } } },
+    rising: { on: 1, c: { mig: { on: 1, v: 1 }, rate: { on: 1, v: 40 }, tmin: { on: 1, v: 2 }, tmax: { on: 1, v: 5 }, first: { on: 1, v: 14 } } },
+    active: { on: 1, c: { mig: { on: 1, v: 1 }, rate: { on: 1, v: 20 }, lastH: { on: 1, v: 24 }, today: { on: 0, v: 5 } } },
+    live: { on: 0, c: { topMc: { on: 1, v: 300000 }, mig: { on: 0, v: 1 } } } },
+  skip: { spam: { on: 1, any: 1, c: { perDay: { on: 1, v: 10 }, tover: { on: 0, v: 50 }, perHour: { on: 0, v: 3 } } },
+    lucky: { on: 1, any: 0, c: { rateUnder: { on: 1, v: 5 }, tmin: { on: 1, v: 20 } } },
+    inactive: { on: 1, any: 0, c: { idle: { on: 1, v: 30 } } },
+    rugger: { on: 1, any: 0, c: { tmin: { on: 1, v: 10 }, migMax: { on: 1, v: 0 } } } }
+};
+const DRMETA = { consistent: ['Consistent migrator', 'Often gets tokens to migrate', '🔁', 'ok'], rising: ['Rising dev', 'New, but a strong start', '📈', 'ac'], active: ['Active now', 'Good record and launching right now', '🔥', 'wa'],
+  live: ['Live winner', 'Has a token big right now', '💰', 'gold'], spam: ['Spam launcher', 'Makes tokens in bulk', '🧻', 'er'], lucky: ['One lucky shot', 'One migration among many dead tokens', '🎲', 'er'],
+  inactive: ['Inactive', 'Stopped launching', '💤', 'er'], rugger: ['Rugger', 'None of their tokens ever migrated', '💀', 'er'] };
+const DVS = { rules: null, sort: 'mig', hide: 1, auto: 'best', scan: null, busy: false, stop: false, sel: new Set(), prog: '', page: 1, err: '' };
+function dvRules() {   // saved rules merged over the defaults (new conditions appear automatically)
+  if (DVS.rules) return DVS.rules;
+  let saved = {}; try { saved = JSON.parse((window.__S && window.__S.devrules) || localStorage.getItem('hso_devrules') || '{}') || {}; } catch (e) { }
+  const out = JSON.parse(JSON.stringify(DR0));
+  for (const g of ['good', 'skip']) for (const k of Object.keys(out[g])) { const s = saved[g] && saved[g][k]; if (!s) continue;
+    if ('on' in s) out[g][k].on = s.on ? 1 : 0; if ('any' in s) out[g][k].any = s.any ? 1 : 0;
+    for (const c of Object.keys(out[g][k].c)) { const x = s.c && s.c[c]; if (x) { if ('on' in x) out[g][k].c[c].on = x.on ? 1 : 0; if (isFinite(+x.v)) out[g][k].c[c].v = +x.v; } } }
+  return DVS.rules = out;
+}
+let DVSAVE = null;
+function dvSave() { const j = JSON.stringify(DVS.rules); try { localStorage.setItem('hso_devrules', j); } catch (e) { }
+  clearTimeout(DVSAVE); DVSAVE = setTimeout(() => api('/api/owner/settings', { body: { changes: { devrules: j } } }).then(() => { if (window.__S) window.__S.devrules = j; }).catch(e => toast(e.message)), 600); }
+const dvVal = (k, v) => { const u = DCOND[k][1]; return u === '$' ? usd(v) : u === '%' ? v + '%' : u === 'days' ? v + (v === 1 ? ' day' : ' days') : u === 'hours' ? v + ' h' : String(v); };
+const dvSum = (g, k) => { const r = dvRules()[g][k], on = Object.entries(r.c).filter(([, x]) => x.on);
+  return on.length ? on.map(([c, x]) => DCOND[c][0].replace(/ at least| at most| over| under| within/, m => ({ ' at least': ' ≥', ' at most': ' ≤', ' over': ' >', ' under': ' <', ' within': ' ≤' })[m]) + ' ' + dvVal(c, x.v)).join(' · ') : 'no conditions on'; };
+// one dev's record from their token list
+function dvStats(w, L, total) {
+  const ts = L.map(x => x.created).filter(Boolean).sort((a, b) => a - b), n = Math.max(total || 0, L.length), mig = L.filter(x => x.mig).length, now = DVNOW();
+  let perDay = 0, perHour = 0; for (let i = 0, j = 0, k = 0; i < ts.length; i++) { while (ts[i] - ts[j] > 86400) j++; while (ts[i] - ts[k] > 3600) k++; perDay = Math.max(perDay, i - j + 1); perHour = Math.max(perHour, i - k + 1); }
+  const best = L.slice().sort((a, b) => (b.mig - a.mig) || ((b.mc || 0) - (a.mc || 0)))[0] || null, top = L.reduce((m, x) => Math.max(m, x.mc || 0), 0);
+  return { w, n, listed: L.length, mig, rate: L.length ? Math.round(mig / L.length * 100) : 0, first: ts[0] || null, last: ts[ts.length - 1] || null, perDay, perHour,
+    day: ts.filter(x => now - x <= 86400).length, topMc: top || null, best: best && { sym: best.sym, mc: best.mc, mig: best.mig }, tokens: L.slice().sort((a, b) => (b.created || 0) - (a.created || 0)) };
+}
+function dvCheck(d) {   // → { ok, good: [rule keys matched], why: skip / 'no good rule' }
+  const R = dvRules(), test = (g, k) => { const r = R[g][k], cs = Object.entries(r.c).filter(([, x]) => x.on); if (!r.on || !cs.length) return false;
+    const res = cs.map(([c, x]) => DCOND[c][2](d, +x.v)); return g === 'skip' && r.any ? res.some(Boolean) : res.every(Boolean); };
+  for (const k of Object.keys(R.skip)) if (test('skip', k)) return { ok: false, why: DRMETA[k][0] };
+  const good = Object.keys(R.good).filter(k => test('good', k));
+  return good.length ? { ok: true, good } : { ok: false, why: 'No good rule matched' };
+}
+const dvCache = { get(k, age) { try { const x = JSON.parse(localStorage.getItem('hso_dv_' + k) || 'null'); return x && Date.now() - x.t < age ? x.v : null; } catch (e) { return null; } },
+  put(k, v) { try { localStorage.setItem('hso_dv_' + k, JSON.stringify({ t: Date.now(), v })); } catch (e) { try { Object.keys(localStorage).filter(x => x.startsWith('hso_dv_')).slice(0, 200).forEach(x => localStorage.removeItem(x)); } catch (e2) { } } } };
+const dvSec = x => typeof x === 'number' ? (x > 1e12 ? Math.floor(x / 1000) : x) : typeof x === 'string' && Date.parse(x) ? Math.floor(Date.parse(x) / 1000) : null;
+const dvCreatorOf = x => { const t = (x && (x.token || x)) || {}; return t.creation && t.creation.creator || t.creator || t.deployer || x.creator || x.deployer || (x.pools || []).map(p => p && p.deployer).find(Boolean) || null; };
+const dvMintOf = x => { const t = (x && (x.token || x)) || {}; return t.mint || t.address || x.mint || null; };
+async function dvDeployer(w) {
+  const c = dvCache.get('d_' + w, 30 * 60e3); if (c) return c;
+  const j = await stGet('/deployer/' + w + '?limit=250'); const A = Array.isArray(j) ? j : j.data || j.tokens || [];
+  const L = A.map(x => { const t = (x && (x.token || x)) || {}; const m = t.mint || t.address; return m ? { mint: m, sym: t.symbol || '', name: t.name || '', img: t.image || null,
+    mc: pick(x, 'marketCapUsd', 'marketCap.usd', 'marketCap') ?? pick(t, 'marketCapUsd', 'marketCap.usd', 'marketCap'), mig: /graduat|migrat|complete/i.test(String(x.status || t.status || '')), created: dvSec(x.createdAt ?? t.createdAt) } : null; }).filter(Boolean);
+  const v = { L, total: typeof j.total === 'number' ? j.total : L.length }; dvCache.put('d_' + w, v); return v;
+}
+async function dvScan(more) {
+  if (DVS.busy) return; DVS.busy = true; DVS.stop = false; DVS.err = '';
+  if (!more) { DVS.scan = { toks: [], devs: {}, seen: new Set(), fromCreator: 0, lookups: 0, calls: 0, page: 0, tsMin: null, tsMax: null, last: false }; DVS.sel.clear(); }
+  const S = DVS.scan; dvDraw();
+  try {
+    S.page++; DVS.prog = 'Loading migrated tokens…'; dvDraw();
+    const j = await stGet('/tokens/multi/graduated' + (S.page > 1 ? '?page=' + S.page : '')); S.calls++;
+    const A = Array.isArray(j) ? j : j.data || j.tokens || [];
+    const fresh = A.filter(x => { const m = dvMintOf(x); return m && !S.seen.has(m); });
+    if (!fresh.length) S.last = true;
+    for (const x of fresh) { const m = dvMintOf(x); S.seen.add(m); const t = (x.token || x);
+      const ts = dvSec(x.graduatedAt ?? t.graduatedAt ?? (x.pools && x.pools[0] && x.pools[0].createdAt) ?? (t.creation && t.creation.created_time) ?? x.createdAt);
+      if (ts) { S.tsMin = Math.min(S.tsMin ?? ts, ts); S.tsMax = Math.max(S.tsMax ?? ts, ts); }
+      let cr = dvCreatorOf(x); if (cr) S.fromCreator++;
+      S.toks.push({ m, sym: t.symbol || '', cr }); }
+    // tokens without a creator in the list: look it up (1 call each)
+    const need = S.toks.filter(x => !x.cr);
+    for (let i = 0; i < need.length && !DVS.stop; i++) { const x = need[i], c = dvCache.get('c_' + x.m, 7 * 86400e3);
+      if (c) { x.cr = c; continue; } DVS.prog = `Finding creators ${i + 1} of ${need.length}…`; dvDraw();
+      try { const r = await stGet('/tokens/' + x.m); S.calls++; S.lookups++; x.cr = dvCreatorOf(r); if (x.cr) dvCache.put('c_' + x.m, x.cr); } catch (e) { if (/limit|429/i.test(e.message)) throw e; } }
+    const devs = [...new Set(S.toks.map(x => x.cr).filter(Boolean))].filter(w => !S.devs[w]);
+    for (let i = 0; i < devs.length && !DVS.stop; i++) { DVS.prog = `Checking devs ${i + 1} of ${devs.length}…`; dvDraw();
+      const cached = dvCache.get('d_' + devs[i], 30 * 60e3);
+      try { const r = cached || await dvDeployer(devs[i]); if (!cached) S.calls++; S.devs[devs[i]] = dvStats(devs[i], r.L, r.total); }
+      catch (e) { if (/limit|429/i.test(e.message)) throw e; }
+      if (!cached) await new Promise(res => setTimeout(res, 120)); }
+  } catch (e) { if (e.message !== 'signed out') DVS.err = e.message; }
+  DVS.busy = false; DVS.prog = ''; dvDraw();
+}
+function dvRows() {
+  const S = DVS.scan; if (!S) return { show: [], why: {}, n: 0 };
+  const why = {}, show = [];
+  for (const d of Object.values(S.devs)) { if (DVS.hide && onSite(d.w)) { why['Already on site'] = (why['Already on site'] || 0) + 1; continue; }
+    const c = dvCheck(d); if (c.ok) show.push({ ...d, good: c.good }); else why[c.why] = (why[c.why] || 0) + 1; }
+  const k = { mig: d => d.mig * 1e6 + d.rate, rate: d => d.rate * 1e6 + d.mig, mc: d => d.topMc || 0, new: d => d.last || 0 }[DVS.sort];
+  return { show: show.sort((a, b) => k(b) - k(a)), why, n: Object.keys(S.devs).length };
+}
+const dvAutoName = (d, k) => DVS.auto === 'none' ? '' : DVS.auto === 'rule' ? (DRMETA[(d.good || [])[0]] ? DRMETA[d.good[0]][0].replace(/ (migrator|dev|now|winner)$/i, '') + ' dev' : 'Dev ' + d.w.slice(0, 4))
+  : d.best && d.best.sym ? (d.best.sym.replace(/^\$/, '').slice(0, 20) + ' dev') : 'Dev ' + d.w.slice(0, 4);
+async function dvAdd(items) {
+  const j = await api('/api/owner/wallets/add', { body: { items: items.map(x => ({ wallet: x.w, name: x.name, handle: x.handle || '', kind: 'dev' })), source: 'topdevs' } });
+  items.forEach(x => ADDED.set(x.w, 'dev')); try { TRK = new Set((await rawApi('/api/owner/wallets/ids')).ids); } catch (e) { } return j.result;
+}
+function dvAddSheet(list) {   // review names, then add
+  sheet(`<div class="ihd2"><button class="lk" id="dvc">Cancel</button><b>${list.length === 1 ? 'Add as Dev' : 'Add ' + list.length + ' devs'}</b><button class="lk b" id="dvo">Add</button></div>
+    ${list.length === 1 ? `<div class="mu" style="margin:12px 2px 8px">${short(list[0].w)} · ${fmt(list[0].n)} tokens · ${fmt(list[0].mig)} migrated${list[0].best && list[0].best.sym ? ' · best now $' + esc(list[0].best.sym) + (list[0].best.mc ? ' ' + usd(list[0].best.mc) : '') : ''}</div>
+      <input id="dvn0" maxlength="40" placeholder="Name (optional)" value="${esc(dvAutoName(list[0]))}" style="font-size:16px">
+      <div class="chips mt" style="flex-wrap:wrap">${[...new Set([dvAutoName(list[0]), list[0].good && list[0].good[0] ? DRMETA[list[0].good[0]][0].replace(/ (migrator|dev|now|winner)$/i, '') + ' dev' : '', 'Dev ' + list[0].w.slice(0, 4)].filter(Boolean))].map(n => `<button class="ch" data-nm="${esc(n)}">${esc(n)}</button>`).join('')}</div>
+      <input id="dvh0" maxlength="31" placeholder="X handle (optional)" class="mt" style="font-size:16px">`
+    : `<div class="mu" style="margin:12px 2px 8px">Names are filled in from each dev's ${DVS.auto === 'rule' ? 'matched rule' : DVS.auto === 'none' ? '— (auto names off)' : 'best token'} — tap to change</div>
+      <div class="field" style="margin:0 0 10px"><label>Auto names</label><select id="dva">${[['best', 'Best token'], ['rule', 'Rule'], ['none', 'None']].map(([a, b]) => `<option value="${a}" ${DVS.auto === a ? 'selected' : ''}>${b}</option>`).join('')}</select></div>
+      ${list.map((d, i) => `<div class="row"><span class="mu" style="width:72px;flex:none;font-size:12px">${short(d.w)}<br>${fmt(d.n)}/${fmt(d.mig)}</span><input data-i="${i}" maxlength="40" placeholder="No name" value="${esc(dvAutoName(d))}" style="flex:1;font-size:15px"></div>`).join('')}`}
+    <button class="bt bp wide mt" id="dvo2">Add ${list.length === 1 ? 'as Dev' : list.length + ' as Dev'}</button>`, bg => {
+    bg.querySelector('#dvc').onclick = closeSheet;
+    bg.querySelectorAll('[data-nm]').forEach(b => b.onclick = () => { bg.querySelector('#dvn0').value = b.dataset.nm; });
+    const sa = bg.querySelector('#dva'); if (sa) sa.onchange = () => { DVS.auto = sa.value; lsSet('hso_dvauto', DVS.auto); dvAddSheet(list); };
+    const go = e => act(e.target, async () => {
+      const items = list.length === 1 ? [{ w: list[0].w, name: bg.querySelector('#dvn0').value.trim(), handle: bg.querySelector('#dvh0').value.trim() }]
+        : list.map((d, i) => ({ w: d.w, name: bg.querySelector(`[data-i="${i}"]`).value.trim() }));
+      const r = await dvAdd(items); DVS.sel.clear(); closeSheet(); toast(`${fmt(r.add)} dev${r.add === 1 ? '' : 's'} added${r.dup ? ` · ${fmt(r.dup)} already on site` : ''}`); dvDraw(); });
+    bg.querySelector('#dvo').onclick = go; bg.querySelector('#dvo2').onclick = go;
+  });
+}
+function dvDetails(d) {
+  const st = onSite(d.w);
+  sheet(`<div style="display:flex;justify-content:space-between;align-items:center"><div><h3 style="margin:0">${short(d.w)}</h3><div class="mu">${fmt(d.n)} tokens · ${fmt(d.mig)} migrated (${d.rate}%)${d.first ? ' · first ' + ago(d.first) : ''}${d.last ? ' · last ' + ago(d.last) : ''}</div></div>
+     <span style="display:flex;gap:6px"><button class="bt" id="dvcp" style="padding:6px 10px">Copy</button><a class="bt" style="padding:6px 10px" target="_blank" rel="noopener" href="https://x.com/search?q=${d.w}&f=live">X</a><a class="bt" style="padding:6px 10px" target="_blank" rel="noopener" href="https://solscan.io/account/${d.w}">Solscan</a></span></div>
+    ${(d.good || []).length ? `<div class="chips mt">${d.good.map(k => `<span class="pl ok">${DRMETA[k][2]} ${DRMETA[k][0]}</span>`).join('')}</div>` : ''}
+    <div class="mu mt">Busiest day ${fmt(d.perDay)} launches · busiest hour ${fmt(d.perHour)}${d.n > d.listed ? ` · rate from the newest ${fmt(d.listed)}` : ''}</div>
+    <div class="cd mt" style="background:var(--card2);padding:2px 12px">${d.tokens.slice(0, 30).map(t => `<div class="row" style="min-height:40px;padding:8px 0"><span>${esc(t.sym || short(t.mint))} <span class="pl ${t.mig ? 'gold' : 'ne'}">${t.mig ? 'Migrated' : 'Not migrated'}</span></span><span class="mu">${t.mc != null ? usd(t.mc) : '–'}${t.created ? ' · ' + ago(t.created) : ''}</span></div>`).join('') || '<div class="mu" style="padding:10px 0">No tokens</div>'}</div>
+    <div class="g2 mt"><a class="bt" target="_blank" rel="noopener" href="https://gmgn.ai/sol/address/${d.w}">GMGN ↗</a>${st ? '<span class="bt" style="color:var(--tx2)">✓ On site</span>' : '<button class="bt bp" id="dvAdd1">＋ Add as Dev</button>'}</div>`, bg => {
+    bg.querySelector('#dvcp').onclick = () => copy(d.w, 'Dev address copied');
+    const b = bg.querySelector('#dvAdd1'); if (b) b.onclick = () => dvAddSheet([d]);
+  });
+}
+function dvRuleSheet(g, k) {
+  const R = dvRules(), r = R[g][k], m = DRMETA[k];
+  sheet(`<div class="ihd2"><button class="lk" id="drb">‹ Dev rules</button><b></b><button class="lk" id="drd">Default</button></div>
+    <div style="display:flex;gap:12px;align-items:center;margin:12px 0"><span style="font-size:28px">${m[2]}</span><div><h3 style="margin:0">${m[0]}</h3><div class="mu">${m[1]}</div></div></div>
+    <div class="cd" style="background:var(--card2)"><div class="row"><b>Use this rule</b><button class="tg ${r.on ? 'on' : ''}" id="dron"></button></div></div>
+    ${g === 'skip' ? `<div class="sec" style="margin-left:4px">Hide a dev when</div><div class="seg" id="dran"><button class="${r.any ? 'on' : ''}" data-a="1">Any condition</button><button class="${r.any ? '' : 'on'}" data-a="0">All conditions</button></div>` : '<div class="sec" style="margin-left:4px">Match a dev when · all conditions</div>'}
+    <div class="cd" style="background:var(--card2)">${Object.entries(r.c).map(([c, x]) => `<div class="row"><span style="flex:1;${x.on ? '' : 'color:var(--tx2)'}">${DCOND[c][0]}</span><button class="bt" data-cv="${c}" style="padding:6px 12px;color:${x.on ? 'var(--acc)' : 'var(--tx2)'}">${dvVal(c, x.v)}</button><button class="tg ${x.on ? 'on' : ''}" data-co="${c}"></button></div>`).join('')}</div>
+    <div class="mu3" id="drlast">${(() => { const S = DVS.scan; if (!S || !Object.keys(S.devs).length) return 'Run a scan to see how many devs this rule matches'; let n = 0; for (const d of Object.values(S.devs)) { const c = dvCheck(d); if (g === 'good' ? c.ok && c.good.includes(k) : !c.ok && c.why === m[0]) n++; } return `Last scan: this rule ${g === 'good' ? 'matched' : 'hid'} ${fmt(n)} dev${n === 1 ? '' : 's'}`; })()}</div>`, bg => {
+    const re = () => { dvSave(); dvRuleSheet(g, k); dvDraw(); };
+    bg.querySelector('#drb').onclick = () => { closeSheet(); dvRulesSheet(); };
+    bg.querySelector('#drd').onclick = () => { R[g][k] = JSON.parse(JSON.stringify(DR0[g][k])); re(); };
+    bg.querySelector('#dron').onclick = () => { buzz(8); r.on = r.on ? 0 : 1; re(); };
+    bg.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { r.any = +b.dataset.a; re(); });
+    bg.querySelectorAll('[data-co]').forEach(b => b.onclick = () => { buzz(8); const x = r.c[b.dataset.co]; x.on = x.on ? 0 : 1; re(); });
+    bg.querySelectorAll('[data-cv]').forEach(b => b.onclick = () => { const c = b.dataset.cv, x = r.c[c], u = DCOND[c][1];
+      const v = prompt(`${DCOND[c][0]}${u ? ' (' + (u === '$' ? 'USD' : u) + ')' : ''}`, String(x.v)); if (v == null) return;
+      const n = Number(String(v).replace(/[$,%\s]/g, '').replace(/k$/i, 'e3').replace(/m$/i, 'e6')); if (!isFinite(n) || n < 0) return toast('Enter a number');
+      x.v = n; x.on = 1; re(); });
+  });
+}
+function dvRulesSheet() {
+  const R = dvRules(), row = (g, k) => { const r = R[g][k], m = DRMETA[k]; return `<div class="row" data-rg="${g}" data-rk="${k}" style="cursor:pointer"><span style="font-size:20px;width:28px">${m[2]}</span><div class="rl"><div style="${r.on ? '' : 'color:var(--tx2)'}">${m[0]}</div><div class="mu">${esc(dvSum(g, k))}</div></div><button class="tg ${r.on ? 'on' : ''}" data-ro="${g}:${k}"></button><span class="mu">›</span></div>`; };
+  sheet(`<div class="ihd2"><button class="lk" id="drr">Reset</button><b>Dev rules</b><button class="lk b" id="drx">Done</button></div>
+    <div class="sec" style="margin-left:4px">Find good devs · match any that's on</div><div class="cd" style="background:var(--card2)">${Object.keys(R.good).map(k => row('good', k)).join('')}</div>
+    <div class="sec" style="margin-left:4px">Skip · hide these devs</div><div class="cd" style="background:var(--card2)">${Object.keys(R.skip).map(k => row('skip', k)).join('')}</div>
+    <div class="mu3">Rules are saved on your server. Data: each dev's token list from Solana Tracker (made, migrated, launch times, market cap now).</div>`, bg => {
+    bg.querySelector('#drx').onclick = closeSheet;
+    bg.querySelector('#drr').onclick = () => { if (!confirm('Put every dev rule back to its default?')) return; DVS.rules = JSON.parse(JSON.stringify(DR0)); dvSave(); dvRulesSheet(); dvDraw(); };
+    bg.querySelectorAll('[data-ro]').forEach(b => b.onclick = e => { e.stopPropagation(); buzz(8); const [g, k] = b.dataset.ro.split(':'); R[g][k].on = R[g][k].on ? 0 : 1; dvSave(); dvRulesSheet(); dvDraw(); });
+    bg.querySelectorAll('[data-rk]').forEach(r => r.onclick = () => dvRuleSheet(r.dataset.rg, r.dataset.rk));
+  });
+}
+async function dvTest() {   // raw look at what Solana Tracker returns, before trusting the rules
+  sheet('<h3>Test Top devs data</h3><div id="dvt" class="mu"><span class="spin"></span> Asking Solana Tracker…</div>');
+  const out = []; let cr = null;
+  try { const j = await stGet('/tokens/multi/graduated'); const A = Array.isArray(j) ? j : j.data || j.tokens || [];
+    out.push(`<b>Migrated tokens list:</b> ${A.length} items${Array.isArray(j) ? '' : ' · top fields: ' + esc(Object.keys(j).join(', '))}`);
+    if (A[0]) { out.push(`First item fields: ${esc(Object.keys(A[0]).join(', '))}${A[0].token ? ' · token: ' + esc(Object.keys(A[0].token).join(', ')) : ''}`);
+      const n = A.filter(dvCreatorOf).length; cr = dvCreatorOf(A[0]);
+      out.push(n ? `✅ Creator wallet found in ${n} of ${A.length} items` : `⚠️ No creator wallet in the list — the scan will look it up with 1 call per token`);
+      const ts = A.map(x => { const t = x.token || x; return dvSec(x.graduatedAt ?? t.graduatedAt ?? (x.pools && x.pools[0] && x.pools[0].createdAt) ?? (t.creation && t.creation.created_time) ?? x.createdAt); }).filter(Boolean);
+      out.push(ts.length ? `Time covered: ${ago(Math.min(...ts))} → ${ago(Math.max(...ts))}` : 'No time field found in the list');
+      if (!cr) { const r = await stGet('/tokens/' + dvMintOf(A[0])); cr = dvCreatorOf(r); out.push(cr ? `✅ Creator found with a token lookup: ${short(cr)}` : '❌ No creator in the token lookup either'); } }
+    const j2 = await stGet('/tokens/multi/graduated?page=2'); const A2 = Array.isArray(j2) ? j2 : j2.data || j2.tokens || [];
+    const same = A2.length && A[0] && dvMintOf(A2[0]) === dvMintOf(A[0]); out.push(A2.length && !same ? `✅ Page 2 works (${A2.length} more)` : '⚠️ No page 2 — one scan covers only the first list');
+    if (cr) { const d = await dvDeployer(cr); const s = dvStats(cr, d.L, d.total);
+      out.push(`<b>Dev ${short(cr)}:</b> total ${fmt(d.total)} · listed ${fmt(d.L.length)} · migrated ${fmt(s.mig)} · with launch time ${fmt(d.L.filter(x => x.created).length)} · with market cap ${fmt(d.L.filter(x => x.mc != null).length)}`); }
+  } catch (e) { out.push(`<span class="err">${esc(e.message)}</span>`); }
+  const el = $('#dvt'); if (el) el.innerHTML = out.map(x => `<div style="margin:6px 0">${x}</div>`).join('') + '<div class="mu3 mt">Screenshot this and send it to Claude if anything shows ⚠️ or ❌.</div>';
+}
+function DevFinder(box) {
+  dvRules(); DVS.auto = lsGet('hso_dvauto', DVS.auto);
+  if (!window.__S) api('/api/owner/settings').then(j => { window.__S = j.settings; DVS.rules = null; dvRules(); dvDraw(); }).catch(() => { });
+  const dd = (id, label, cur, opts) => `<div class="field" style="margin:0"><label>${label}</label><select id="${id}">${opts.map(([a, b]) => `<option value="${a}" ${String(cur) === String(a) ? 'selected' : ''}>${b}</option>`).join('')}</select></div>`;
+  box.innerHTML = `<div class="cd">
+   <div class="field"><label>Source</label><select id="lbSrc">${LBS.map(([k, l, d]) => `<option value="${k}" ${LBB.src === k ? 'selected' : ''}>${l} · ${d}</option>`).join('')}</select></div>
+   <div class="g2">${dd('dvSort', 'Sort by', DVS.sort, [['mig', 'Most migrated'], ['rate', 'Migrate rate'], ['mc', 'Biggest token now'], ['new', 'Newest launch']])}${dd('dvAs', 'Add as', 'dev', [['dev', 'Dev']])}</div>
+   <button class="bt wide mt" id="dvRules" style="display:flex;justify-content:space-between"><span>⚙ Dev rules · ${Object.values(dvRules().good).filter(r => r.on).length} good · ${Object.values(dvRules().skip).filter(r => r.on).length} skip</span><span>›</span></button>
+   <div class="row" style="border:0"><span>Hide devs already on site</span><button class="tg ${DVS.hide ? 'on' : ''}" id="dvHide"></button></div>
+   <div class="g2"><button class="bt bp" id="dvGo">↻ Scan migrated tokens</button><button class="bt" id="dvTest">🧪 Test data</button></div>
+  </div><div class="cd" id="dvList"></div>`;
+  $('#lbSrc').onchange = e => { LBB.src = e.target.value; LBB.all = null; saveLBB(); FindWallets(box); if (LBB.src !== 'devs') lbLoad(); };
+  $('#dvSort').onchange = e => { DVS.sort = e.target.value; dvDraw(); };
+  $('#dvRules').onclick = dvRulesSheet; $('#dvTest').onclick = dvTest;
+  $('#dvHide').onclick = () => { buzz(8); DVS.hide = DVS.hide ? 0 : 1; $('#dvHide').classList.toggle('on', !!DVS.hide); dvDraw(); };
+  $('#dvGo').onclick = () => dvScan(false);
+  if (!TRK) loadTracked().then(dvDraw);
+  dvDraw();
+}
+function dvDraw() {
+  const el = $('#dvList'); if (!el) return; const S = DVS.scan, R = dvRows();
+  const rb = $('#dvRules'); if (rb) rb.firstElementChild.textContent = `⚙ Dev rules · ${Object.values(dvRules().good).filter(r => r.on).length} good · ${Object.values(dvRules().skip).filter(r => r.on).length} skip`;
+  if (!S) { el.innerHTML = '<div class="mu" style="padding:8px 0">Tap Scan to find the creators of recently migrated tokens and check their record. Each new dev costs 1 Solana Tracker call (saved for 30 min).</div>'; return; }
+  const cover = S.tsMin && S.tsMax ? `Scan covers migrations from ${ago(S.tsMin)} to ${ago(S.tsMax)}` : `Scan covers the newest ${fmt(S.toks.length)} migrated tokens`;
+  const sel = [...DVS.sel].filter(w => !onSite(w) && R.show.some(d => d.w === w));
+  el.innerHTML = `${DVS.err ? `<div class="err" style="margin:6px 0">${esc(DVS.err)}</div>` : ''}
+   <div class="mu3">${cover} · ${fmt(S.toks.length)} tokens · ${fmt(R.n)} devs · ${fmt(S.calls)} calls${S.lookups ? ` (${fmt(S.lookups)} creator lookups)` : ''}</div>
+   ${Object.keys(R.why).length ? `<div class="mu" style="margin:4px 2px 8px">Hidden by: ${Object.entries(R.why).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${esc(k.toLowerCase())} ${fmt(v)}`).join(' · ')}</div>` : ''}
+   ${DVS.busy ? `<div class="center mu" style="padding:12px 0"><span class="spin"></span> ${esc(DVS.prog)} <button class="lk" id="dvStop">Stop</button></div>` : ''}
+   ${R.show.length ? `<div class="selbar" style="margin:0 -6px 4px"><span class="rck ${sel.length && sel.length === R.show.filter(d => !onSite(d.w)).length ? 'on' : ''}" id="dvSA">${sel.length && sel.length === R.show.filter(d => !onSite(d.w)).length ? '✓' : ''}</span><span style="flex:1;font-size:14px">${sel.length ? `<b>${sel.length}</b> selected · ` : ''}<b>${fmt(R.show.length)}</b> of ${fmt(R.n)} devs match</span>
+     <button class="bt bp" id="dvAddN" ${R.show.some(d => !onSite(d.w)) ? '' : 'disabled'}>＋ Add ${sel.length || 'all ' + R.show.filter(d => !onSite(d.w)).length} as Dev</button></div>` : (!DVS.busy ? '<div class="mu" style="padding:10px 0">No dev matches the rules on — loosen them in Dev rules.</div>' : '')}
+   ${R.show.slice(0, 200).map(d => { const on = onSite(d.w), ck = DVS.sel.has(d.w);
+     return `<div class="row dvr" data-w="${d.w}" style="cursor:pointer">${on ? '<span class="pl ok">✓</span>' : `<span class="rck ${ck ? 'on' : ''}">${ck ? '✓' : ''}</span>`}<div class="rl"><div>${short(d.w)} ${d.good.map(k => `<span class="pl ${DRMETA[k][3] === 'gold' ? 'wa' : DRMETA[k][3]}" style="font-size:11px">${DRMETA[k][0].replace(/ (migrator|dev|now|winner)$/i, '')}</span>`).join(' ')}</div>
+       <div class="mu">${fmt(d.perDay)}/day max · last ${d.last ? ago(d.last) : '–'}${d.topMc ? ' · top MC ' + usd(d.topMc) : ''}${on ? ' · on site' : ''}</div></div>
+       <div style="text-align:right"><b>${fmt(d.n)} / <span style="color:#e9b63b">${fmt(d.mig)}</span></b><div><span class="pl ${d.rate >= 20 ? 'ok' : d.rate > 0 ? 'wa' : 'er'}">${d.rate}%</span></div></div></div>`; }).join('')}
+   ${!DVS.busy && !S.last ? '<button class="bt wide mt" id="dvMore">Scan older migrations</button>' : !DVS.busy && S.last ? '<div class="mu3 center mt">No older migrations in the list.</div>' : ''}
+   <div class="mu3 mt">Tap = select · long-press = details</div>`;
+  const st = $('#dvStop'); if (st) st.onclick = () => { DVS.stop = true; };
+  const mo = $('#dvMore'); if (mo) mo.onclick = () => dvScan(true);
+  const sa = $('#dvSA'); if (sa) sa.onclick = () => { const all = R.show.filter(d => !onSite(d.w)); const allOn = all.every(d => DVS.sel.has(d.w)); all.forEach(d => allOn ? DVS.sel.delete(d.w) : DVS.sel.add(d.w)); dvDraw(); };
+  const an = $('#dvAddN'); if (an) an.onclick = () => { const L = (sel.length ? R.show.filter(d => DVS.sel.has(d.w)) : R.show).filter(d => !onSite(d.w)); if (L.length) dvAddSheet(L.slice(0, 500)); };
+  el.querySelectorAll('.dvr').forEach(rowEl => { const d = R.show.find(x => x.w === rowEl.dataset.w); if (!d) return; let lt = null, moved = false;
+    rowEl.addEventListener('touchstart', e => { moved = false; rowEl._y = e.touches[0].clientY; lt = setTimeout(() => { lt = null; if (!moved) { buzz(12); rowEl._long = 1; dvDetails(d); } }, 500); }, { passive: true });
+    rowEl.addEventListener('touchmove', e => { if (Math.abs(e.touches[0].clientY - rowEl._y) > 8) { moved = true; if (lt) { clearTimeout(lt); lt = null; } } }, { passive: true });
+    rowEl.addEventListener('touchend', () => { if (lt) { clearTimeout(lt); lt = null; } }, { passive: true });
+    rowEl.onclick = () => { if (rowEl._long) { rowEl._long = 0; return; } if (onSite(d.w)) return dvDetails(d); buzz(5); DVS.sel.has(d.w) ? DVS.sel.delete(d.w) : DVS.sel.add(d.w); dvDraw(); };
+    rowEl.oncontextmenu = e => { e.preventDefault(); dvDetails(d); }; });
+}
 function FindWallets(box) {
+  if (LBB.src === 'devs') return DevFinder(box);
   const g = lbGrp(LBB.src), f = LBB.f[g], pres = LB_PRE[g] || {}, live = g === 'st', pf = g === 'pf';
   const dd = (id, label, cur, opts) => `<div class="field" style="margin:0"><label>${label}</label><select id="${id}">${opts.map(([a, b]) => `<option value="${a}" ${String(cur) === String(a) ? 'selected' : ''}>${b}</option>`).join('')}</select></div>`;
   const pers = LBB.src === 'birdeye' ? [['1d', 'Today'], ['yd', 'Yesterday'], ['7d', '7 days']] : LBB.src === 'gmgn' || LBB.src === 'kolscan' ? [['1d', '1 day'], ['7d', '7 days'], ['30d', '30 days']] : [['1d', '1 day'], ['7d', '7 days'], ['30d', '30 days'], ['90d', '90 days']];
@@ -915,7 +1160,7 @@ function FindWallets(box) {
      ${Object.keys(pres).length ? dd('lbPre', 'Preset', LBB.pre[g] || 'custom', [['custom', 'None (custom)'], ...Object.entries(pres).map(([k, v]) => [k, v[0]])]) : ''}
      ${pf ? '' : dd('lbPer', 'Period', LBB.per, pers)}
      ${dd('lbSort', 'Rank by', LBB.sort, ranks)}
-     ${dd('lbAs', 'Add as', LBB.as, [['auto', 'Auto (handle → KOL)'], ['smart', 'All as Smart']])}
+     ${dd('lbAs', 'Add as', LBB.as, [['auto', 'Auto (handle → KOL)'], ['kol', 'All as KOL'], ['smart', 'All as Smart'], ['dev', 'All as Dev']])}
    </div>
    <button class="bt wide mt" id="lbFb" style="display:flex;justify-content:space-between"><span>⚙ Filters · ${lbChips().length} on</span><span id="lbFc">▾</span></button>
    <div class="chips mt" style="flex-wrap:wrap">${lbChips().map(c => `<span class="pl ne">${esc(c)}</span>`).join('')}</div>
@@ -996,7 +1241,7 @@ function More() {
    <div class="sec">Account</div>
    <div class="cd" style="padding:2px 16px"><div class="row"><div class="sq" style="background:#5e5ce6;border-radius:50%">${esc((me.email || me.wallet || '?')[0].toUpperCase())}</div><div class="rl"><div>${esc(me.email || short(me.wallet))}</div><div class="mu">Owner</div></div></div>
     <div class="row tap" id="so" style="margin:0 -16px;padding:9px 16px;color:var(--er)"><div class="sq" style="background:#ff453a">${svg('out')}</div><span style="flex:1">Sign out</span></div></div>
-   <div class="mu3 center" style="margin-top:18px">Holder Scan owner · server v29</div>`;
+   <div class="mu3 center" style="margin-top:18px">Holder Scan owner · server v30</div>`;
   $('#so').onclick = signOut;
 }
 
