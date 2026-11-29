@@ -9,7 +9,7 @@
 // the plan price to the payment wallet with that key attached. The server finds the transfer by the key on Helius, checks recipient,
 // exact amount, confirmation and that the signature was never used before, then turns the plan on. A cron re-checks every 5 minutes.
 
-const API_V = 24;
+const API_V = 25;
 // Owner wallet(s) — always allowed into the dashboard. More owners can be added in Site control.
 const OWNER_WALLETS = 'CZQkA9JszBPP7x2LescrtZwh1LGoxZwnW68wLbdFPz93';
 // Sites allowed to call this API from a browser
@@ -128,6 +128,26 @@ async function init(env) {
   }
   ready = true;
 }
+// ---- database usage: rows read / written, taken from D1's own reply to every query, added to today's stats ----
+const D1C = globalThis.__D1C || (globalThis.__D1C = { r: 0, w: 0, t: 0 });
+function d1count(res) { const m = res && res.meta; if (m) { D1C.r += +m.rows_read || 0; D1C.w += +m.rows_written || 0; } return res; }
+function wrapStmt(st) {
+  return { __st: st, bind: (...a) => wrapStmt(st.bind(...a)), all: async () => d1count(await st.all()), run: async () => d1count(await st.run()), raw: (...a) => st.raw(...a),
+    first: async col => { const r = d1count(await st.all()); const row = (r.results || [])[0]; return row == null ? null : col ? (row[col] ?? null) : row; } };
+}
+function countDB(env) {
+  if (!env || !env.DB || env.DB.__counted) return env;
+  const db = env.DB;
+  const DB = { __counted: true, prepare: sql => wrapStmt(db.prepare(sql)), exec: (...a) => db.exec(...a), dump: (...a) => db.dump && db.dump(...a),
+    batch: async list => { const out = await db.batch(list.map(x => x && x.__st ? x.__st : x)); for (const r of out || []) d1count(r); return out; } };
+  for (const k of ['raw']) if (db[k]) DB[k] = db[k];
+  return { ...env, DB };
+}
+async function flushD1(env) {
+  const r = D1C.r, w = D1C.w; if (!r && !w) return; D1C.r = 0; D1C.w = 0;
+  const day = dayOf(); try { await env.DB.batch([['d1_read', r], ['d1_write', w]].filter(x => x[1]).map(([k, n]) => env.DB.prepare('INSERT INTO stats(day, k, n) VALUES(?, ?, ?) ON CONFLICT(day, k) DO UPDATE SET n = n + excluded.n').bind(day, k, n))); } catch (e) { D1C.r += r; D1C.w += w; }
+}
+
 // ---- memory kept inside this worker between requests (saves database reads and writes on the free plan) ----
 const MEM = globalThis.__HSMEM || (globalThis.__HSMEM = { meta: new Map(), base: new Map(), set: null, setT: 0, bumps: {}, bumpT: 0 });
 const caching = () => !(globalThis.__FAST_TEST || globalThis.__NO_CACHE) || !!globalThis.__CACHE_TEST;
@@ -157,6 +177,7 @@ async function bump(env, k, by = 1) {
   if (Date.now() - MEM.bumpT > 30000) await flushBumps(env);
 }
 async function flushBumps(env) {
+  await flushD1(env);
   const all = MEM.bumps; MEM.bumps = {}; MEM.bumpT = Date.now();
   const st = Object.entries(all).map(([key, n]) => { const [day, k] = key.split('|'); return env.DB.prepare('INSERT INTO stats(day, k, n) VALUES(?, ?, ?) ON CONFLICT(day, k) DO UPDATE SET n = n + excluded.n').bind(day, k, n); });
   if (st.length) try { await env.DB.batch(st); } catch (e) { for (const [key, n] of Object.entries(all)) MEM.bumps[key] = (MEM.bumps[key] || 0) + n; }
@@ -205,6 +226,7 @@ async function body(req) { try { return await req.json(); } catch (e) { return {
 
 export default {
   async fetch(req, env, ctx) {
+    env = countDB(env);
     try { return await handle(req, env, ctx); }
     catch (e) {
       if (env && env.DB) await logEvent(env, 'error', 'server', 'Server error: ' + String(e && e.message || e), 'If it repeats, send this message to Claude');
@@ -214,6 +236,7 @@ export default {
   // every 5 minutes: look for payments people made and then closed the app
   async scheduled(event, env, ctx) {
     if (!env.DB) return;
+    env = countDB(env);
     await init(env);
     try { await recheckPending(env, 20); } catch (e) { await logEvent(env, 'error', 'payments', 'Payment check failed: ' + String(e && e.message || e), 'It retries by itself in 5 minutes'); }
   }
@@ -1308,6 +1331,7 @@ async function owner(req, env, route, s, se, later) {
     }), requestsToday: st.req || 0 });
   }
   // ---- plan limits: real usage from each service (cached 2 min) ----
+  if (route === 'usage' && req.method === 'POST' && b.cfPlan) { await setSetting(env, 'cf_plan', b.cfPlan === 'paid' ? 'paid' : 'free'); await setSetting(env, 'usage_cache', ''); return json(req, { ok: true }); }
   if (route === 'usage' && req.method === 'POST') {
     const id = String(b.heliusProject || '').trim();
     if (id && !/^[A-Za-z0-9-]{6,64}$/.test(id)) return fail(req, 400, 'That project ID looks wrong — copy it from your Helius dashboard');
@@ -1333,7 +1357,7 @@ async function owner(req, env, route, s, se, later) {
         const parts = Object.entries(cr).filter(([, v]) => typeof v === 'number' && v > 0).sort((a, b2) => b2[1] - a[1]);
         const NAMES = { rpc: 'RPC', enhancedApi: 'Enhanced API', walletApi: 'Wallet API', das: 'DAS', webhooks: 'Webhooks', laserstreamGrpc: 'LaserStream', laserstreamWebsocket: 'WebSocket', archival: 'Archival', other: 'Other' };
         const tot = parts.reduce((a, [, v]) => a + v, 0);
-        U.helius = { state: 'ok', plan: sd.plan || 'free', used, left, limit, resets: (j.creditCycle && j.creditCycle.end) || (sd.billingCycle && sd.billingCycle.end) || null,
+        U.helius = { state: 'ok', plan: sd.plan || 'free', used, left, limit, resets: (j.creditCycle && j.creditCycle.end) || (sd.billingCycle && sd.billingCycle.end) || null, start: (j.creditCycle && j.creditCycle.start) || (sd.billingCycle && sd.billingCycle.start) || null,
           top: parts.length && tot ? `${NAMES[parts[0][0]] || parts[0][0]} ${Math.round(100 * parts[0][1] / tot)}%` : null }; }
     }
     // Solana Tracker — /credits (left) + /subscription (plan, plan credits, renewal); one call at a time
@@ -1344,8 +1368,10 @@ async function owner(req, env, route, s, se, later) {
       if (!globalThis.__FAST_TEST) await sleep(1100);
       const c = await J('https://data.solanatracker.io/subscription', { 'x-api-key': sk }); await bump(env, 'call_stracker');
       if (!a.ok && !c.ok) U.stracker = { state: 'error', note: a.code === 429 || c.code === 429 ? 'Too many calls — try again in a minute' : `Solana Tracker answered ${a.code}` };
-      else { const left = nz(a.j && a.j.credits), sub = (c.ok && c.j) || {}, total = nz(sub.credits);
-        const limit = total != null && left != null && total >= left ? total : null;
+      else { const left = nz(a.j && a.j.credits), sub = (c.ok && c.j) || {};
+        // Solana Tracker answers credits left, not the plan size → published Data API plan sizes (1 credit = 1 call)
+        const PLAN = { free: 2500, advanced: 200000, pro: 1000000 }, pk = String(sub.plan || '').toLowerCase().trim();
+        const limit = PLAN[pk] && left != null && PLAN[pk] >= left ? PLAN[pk] : null;
         U.stracker = { state: 'ok', plan: sub.plan || null, left, limit, used: limit != null ? limit - left : null, resets: sub.next_billing_date || null, status: sub.status || null }; }
     }
     // Birdeye — credits endpoint (optional; not every plan answers it)
@@ -1358,10 +1384,24 @@ async function owner(req, env, route, s, se, later) {
     }
     // Cloudflare — requests we counted today against the free plan's daily limit
     const st = Object.fromEntries(((await DB.prepare('SELECT k, n FROM stats WHERE day = ?').bind(dayOf(t)).all()).results || []).map(r => [r.k, r.n]));
-    U.cloudflare = { state: 'ok', used: st.req || 0, limit: 100000, left: Math.max(0, 100000 - (st.req || 0)), resets: 'midnight UTC' };
+    await flushBumps(env);
+    const st2 = Object.fromEntries(((await DB.prepare('SELECT k, n FROM stats WHERE day = ?').bind(dayOf(t)).all()).results || []).map(r => [r.k, r.n]));
+    const dayFrac = Math.max(1 / 24, (t % 86400) / 86400), paid = s2.cf_plan === 'paid';
+    const month = dayOf(t).slice(0, 7), mt = paid ? Object.fromEntries(((await DB.prepare("SELECT k, SUM(n) n FROM stats WHERE day >= ? AND k IN ('req','d1_read','d1_write') GROUP BY k").bind(month + '-01').all()).results || []).map(r => [r.k, r.n])) : {};
+    const lim = (used, l, today) => ({ state: 'ok', used, limit: l, left: Math.max(0, l - used), resets: paid ? 'month' : 'midnight UTC', pace: paid ? null : Math.round(today / dayFrac) });
+    U.cloudflare = paid ? lim(mt.req || 0, 10e6, st2.req || 0) : lim(st2.req || 0, 100000, st2.req || 0);
+    U.d1read = paid ? lim(mt.d1_read || 0, 25e9, st2.d1_read || 0) : lim(st2.d1_read || 0, 5e6, st2.d1_read || 0);
+    U.d1write = paid ? lim(mt.d1_write || 0, 50e6, st2.d1_write || 0) : lim(st2.d1_write || 0, 100000, st2.d1_write || 0);
+    U.cfPlan = paid ? 'paid' : 'free';
+    // runs out estimate for monthly credit plans: from our calls today
+    const rate = k => Math.max(1, Math.round((st2[k] || 0) / dayFrac));
+    if (U.stracker && U.stracker.state === 'ok' && U.stracker.left != null) U.stracker.daysLeft = Math.round(U.stracker.left / rate('call_stracker') * 10) / 10;
+    if (U.helius && U.helius.state === 'ok' && U.helius.left != null && U.helius.used != null && U.helius.start) {   // Helius also spends credits on webhook events → use its own cycle numbers
+      const st0 = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(U.helius.start) ? U.helius.start + 'T00:00:00Z' : U.helius.start), days = Math.max(0.25, (Date.now() - st0) / 864e5);
+      if (isFinite(days) && U.helius.used > 0) U.helius.daysLeft = Math.round(U.helius.left / (U.helius.used / days) * 10) / 10; }
     // warn once a day when a service is over 90%
-    for (const [k, v] of Object.entries(U)) if (v.state === 'ok' && v.limit && v.used != null && v.used / v.limit > 0.9) {
-      const flag = 'usage_warn_' + k; if (s2[flag] !== dayOf(t)) { await setSetting(env, flag, dayOf(t)); await logEvent(env, 'warn', 'keys', `${{ helius: 'Helius', stracker: 'Solana Tracker', birdeye: 'Birdeye', cloudflare: 'Cloudflare' }[k]} is at ${Math.round(100 * v.used / v.limit)}% of its plan`, 'Upgrade that plan or slow down calls before it runs out'); } }
+    for (const [k, v] of Object.entries(U)) if (v && v.state === 'ok' && v.limit && v.used != null && v.used / v.limit > 0.9) {
+      const flag = 'usage_warn_' + k; if (s2[flag] !== dayOf(t)) { await setSetting(env, flag, dayOf(t)); await logEvent(env, 'warn', 'keys', `${{ helius: 'Helius', stracker: 'Solana Tracker', birdeye: 'Birdeye', cloudflare: 'Cloudflare requests', d1read: 'Database reads', d1write: 'Database writes' }[k]} is at ${Math.round(100 * v.used / v.limit)}% of its plan`, 'Upgrade that plan or slow down calls before it runs out'); } }
     await setSetting(env, 'usage_cache', JSON.stringify({ t, u: U }));
     return json(req, { ok: true, usage: U, project: s2.helius_project || '' });
   }

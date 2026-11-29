@@ -40,6 +40,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .sec{color:var(--tx2);font-size:13px;text-transform:uppercase;letter-spacing:.3px;margin:22px 16px 7px}
 /* grouped lists */
 .cd{background:var(--card);border-radius:14px;padding:12px 16px;margin-bottom:14px}
+.sub2{font-size:13px;color:var(--tx2);margin:14px 0 -2px;font-weight:600}
 .hd{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;min-height:28px}.ht{font-weight:600;font-size:17px}
 .g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .plain .kp{background:var(--card)}.kp{background:var(--card2);border-radius:12px;padding:11px 12px}.kn{font-size:24px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums;letter-spacing:-.3px}
@@ -992,7 +993,7 @@ function More() {
    <div class="sec">Account</div>
    <div class="cd" style="padding:2px 16px"><div class="row"><div class="sq" style="background:#5e5ce6;border-radius:50%">${esc((me.email || me.wallet || '?')[0].toUpperCase())}</div><div class="rl"><div>${esc(me.email || short(me.wallet))}</div><div class="mu">Owner</div></div></div>
     <div class="row tap" id="so" style="margin:0 -16px;padding:9px 16px;color:var(--er)"><div class="sq" style="background:#ff453a">${svg('out')}</div><span style="flex:1">Sign out</span></div></div>
-   <div class="mu3 center" style="margin-top:18px">Holder Scan owner · server v24</div>`;
+   <div class="mu3 center" style="margin-top:18px">Holder Scan owner · server v25</div>`;
   $('#so').onclick = signOut;
 }
 
@@ -1238,11 +1239,14 @@ async function Keys() {
    <div class="g2 mt">${k.set ? `<button class="bt" data-test="${k.name}">Test</button>` : '<span></span>'}<button class="bt ${k.set ? '' : 'bp'}" data-set="${k.name}">${k.set ? 'Change' : 'Add key'}</button></div>
    ${k.set ? `<button class="lk wide center mt" style="color:var(--er)" data-rm="${k.name}">Remove key</button>` : ''}</div>`).join('') + `
   <div class="cd"><div class="hd"><span class="ht">Cloudflare</span><span id="up_cloudflare"></span></div>
-   <div id="u_cloudflare"></div>
-   <div class="row"><span>Requests to this server today</span><span>${fmt(j.requestsToday)}</span></div>
-   <div class="mu">The free plan allows 100,000 requests a day for your whole account (this server and the webhook server together). Workers Paid ($5/month) raises it to 10 million a month.</div></div>`;
+   <div class="row"><div class="rl"><div>Workers Paid ($5/month)</div><div class="mu" id="cfpn">Switch on once you've upgraded, so the limits below match your plan</div></div><button class="tg" id="cfp" aria-label="Workers Paid"></button></div>
+   <div class="sub2">Requests</div><div id="u_cloudflare"></div>
+   <div class="sub2">Database reads</div><div id="u_d1read"></div>
+   <div class="sub2">Database writes</div><div id="u_d1write"></div>
+   <div class="mu3 mt">Counted by this server from Cloudflare's own reply to every request and database query.</div></div>`;
   const lab = n => j.keys.find(k => k.name === n).label;
   loadUsage(j.keys);
+  clearInterval(Keys.iv); Keys.iv = setInterval(() => { if (!document.getElementById('u_d1read')) return clearInterval(Keys.iv); loadUsage(j.keys, true); }, 60000);
   document.querySelectorAll('[data-test]').forEach(b => b.onclick = () => act(b, async () => { const r = (await api('/api/owner/keys', { body: { name: b.dataset.test } })).result; toast(`${lab(b.dataset.test)}: ${r.note}`); Keys(); }));
   document.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { if (confirm(`Remove the ${lab(b.dataset.rm)} key?`)) act(b, async () => { await api('/api/owner/keys', { body: { name: b.dataset.rm, remove: true } }); toast('Key removed'); Keys(); }); });
   document.querySelectorAll('[data-set]').forEach(b => b.onclick = () => sheet(`<h3>${esc(lab(b.dataset.set))} key</h3>
@@ -1267,22 +1271,28 @@ function usageBlock(name, u, project) {
   if (u.state === 'na') return `<div class="row"><span class="mu">Plan usage</span><span class="mu">Not shared by Birdeye on this plan</span></div>`;
   if (u.state === 'error') return `<div class="row"><span class="mu">Plan usage</span><span style="color:var(--er);white-space:normal;text-align:right">${esc(u.note || 'Could not load')}</span></div>${name === 'helius' ? `<div class="row"><span class="mu">Project ID</span><button class="lk" data-proj>Edit</button></div>` : ''}`;
   const pc = u.limit && u.used != null ? Math.min(100, Math.round(100 * u.used / u.limit)) : null;
-  const unit = name === 'cloudflare' ? 'Requests today' : 'Credits this cycle';
+  const daily = u.resets === 'midnight UTC', unit = name === 'cloudflare' ? (daily ? 'Requests today' : 'Requests this month') : name === 'd1read' ? (daily ? 'Rows read today' : 'Rows read this month') : name === 'd1write' ? (daily ? 'Rows written today' : 'Rows written this month') : 'Credits this cycle';
+  const big = n => n >= 1e9 ? Math.round(n / 1e8) / 10 + 'B' : n >= 1e6 ? Math.round(n / 1e5) / 10 + 'M' : fmt(n);
   let h = '';
-  if (pc != null) h += `<div style="display:flex;justify-content:space-between;font-size:13px;margin-top:10px"><span class="mu" style="font-size:13px">${unit}</span><span>${fmt(u.used)} / ${fmt(u.limit)}</span></div>
+  if (pc != null) h += `<div style="display:flex;justify-content:space-between;font-size:13px;margin-top:10px"><span class="mu" style="font-size:13px">${unit}</span><span>${big(u.used)} / ${big(u.limit)}</span></div>
     <div style="height:8px;background:var(--card2);border-radius:4px;overflow:hidden;margin-top:7px"><div style="height:100%;width:${Math.max(pc, 1)}%;background:var(--${pctCol(pc)})"></div></div>
     <div style="display:flex;justify-content:space-between;margin-top:6px"><span class="mu3">${pc}% used</span><span class="mu3">${esc(resetTxt(u.resets))}</span></div>`;
   else if (u.left != null) h += `<div class="row"><span class="mu">Credits left</span><span>${fmt(u.left)}</span></div>`;
   if (u.plan) h += `<div class="row"><span class="mu">Plan</span><span>${esc(u.plan.charAt(0).toUpperCase() + u.plan.slice(1))}</span></div>`;
-  if (pc != null && u.left != null) h += `<div class="row"><span class="mu">${name === 'cloudflare' ? 'Requests left today' : 'Credits left'}</span><span>${fmt(u.left)}</span></div>`;
+  if (u.pace != null && u.limit) { const pp = Math.round(100 * u.pace / u.limit); h += `<div class="row"><span class="mu">At today's pace</span><span style="color:var(--${pctCol(pp)})">${big(u.pace)} by midnight UTC (${pp}%)</span></div>`; }
+  if (u.daysLeft != null) { const dl = u.daysLeft, end = u.resets ? Math.max(0, (new Date(/^\d{4}-\d{2}-\d{2}$/.test(u.resets) ? u.resets + 'T00:00:00Z' : u.resets) - Date.now()) / 864e5) : null;
+    h += `<div class="row"><span class="mu">At today's pace</span><span style="color:var(--${end != null && dl < end ? (dl < 3 ? 'er' : 'wa') : 'ok'})">${end != null && dl >= end ? 'Lasts until it resets' : 'Runs out in ~' + (dl < 1 ? Math.max(1, Math.round(dl * 24)) + ' h' : Math.round(dl) + ' day' + (Math.round(dl) === 1 ? '' : 's'))}</span></div>`; }
+  if (pc != null && u.left != null && !['cloudflare', 'd1read', 'd1write'].includes(name)) h += `<div class="row"><span class="mu">Credits left</span><span>${fmt(u.left)}</span></div>`;
   if (pc == null && u.resets) h += `<div class="row"><span class="mu">Next renewal</span><span>${esc(resetTxt(u.resets).replace('Resets ', ''))}</span></div>`;
   if (u.top) h += `<div class="row"><span class="mu">Biggest use</span><span>${esc(u.top)}</span></div>`;
   if (name === 'helius') h += `<div class="row"><span class="mu">Project ID</span><button class="lk" data-proj>Edit</button></div>`;
   return h;
 }
-async function loadUsage(keys) {
-  let r; try { r = await api('/api/owner/usage'); } catch (e) { if (e.message === 'signed out') return; keys.forEach(k => { const el = $('#u_' + k.name); if (el) el.innerHTML = `<div class="row"><span class="mu">Plan usage</span><span class="mu">Could not load</span></div>`; }); return; }
-  for (const name of ['helius', 'stracker', 'birdeye', 'cloudflare']) {
+async function loadUsage(keys, quiet) {
+  let r; try { r = await api('/api/owner/usage' + (quiet ? '?fresh=1' : '')); } catch (e) { if (e.message === 'signed out') return; keys.forEach(k => { const el = $('#u_' + k.name); if (el) el.innerHTML = `<div class="row"><span class="mu">Plan usage</span><span class="mu">Could not load</span></div>`; }); return; }
+  const cfp = $('#cfp'); if (cfp) { cfp.classList.toggle('on', r.usage.cfPlan === 'paid'); $('#cfpn').textContent = r.usage.cfPlan === 'paid' ? 'Monthly limits: 10M requests, 25B rows read, 50M rows written' : 'Free plan: daily limits. Switch on once you\'ve upgraded';
+    cfp.onclick = () => act(cfp, async () => { await api('/api/owner/usage', { body: { cfPlan: r.usage.cfPlan === 'paid' ? 'free' : 'paid' } }); loadUsage(keys); }); }
+  for (const name of ['helius', 'stracker', 'birdeye', 'cloudflare', 'd1read', 'd1write']) {
     const el = $('#u_' + name), u = r.usage[name]; if (!el) continue;
     el.innerHTML = usageBlock(name, u, r.project);
     const pc = u && u.state === 'ok' && u.limit && u.used != null ? Math.round(100 * u.used / u.limit) : null, pl = $('#up_' + name);
