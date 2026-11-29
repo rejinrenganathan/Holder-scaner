@@ -9,7 +9,7 @@
 // the plan price to the payment wallet with that key attached. The server finds the transfer by the key on Helius, checks recipient,
 // exact amount, confirmation and that the signature was never used before, then turns the plan on. A cron re-checks every 5 minutes.
 
-const API_V = 22;
+const API_V = 23;
 // Owner wallet(s) — always allowed into the dashboard. More owners can be added in Site control.
 const OWNER_WALLETS = 'CZQkA9JszBPP7x2LescrtZwh1LGoxZwnW68wLbdFPz93';
 // Sites allowed to call this API from a browser
@@ -106,6 +106,7 @@ async function init(env) {
     env.DB.prepare(`CREATE INDEX IF NOT EXISTS trades_mint ON trades(mint, ts)`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS user_wallets(user_id INTEGER NOT NULL, wallet TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', handle TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'smart', added INTEGER NOT NULL, PRIMARY KEY(user_id, wallet))`),
     env.DB.prepare(`CREATE INDEX IF NOT EXISTS uw_wallet ON user_wallets(wallet)`),
+    env.DB.prepare(`CREATE INDEX IF NOT EXISTS trades_wallet ON trades(wallet, ts)`),
     env.DB.prepare(`CREATE INDEX IF NOT EXISTS hits_day ON hits(day)`),
     env.DB.prepare(`CREATE INDEX IF NOT EXISTS hits_ts ON hits(ts)`),
     // one row per payment request; status: pending → paid | review (wrong amount / seats full → refund by hand) → refunded | expired
@@ -127,14 +128,21 @@ async function init(env) {
   }
   ready = true;
 }
+// ---- memory kept inside this worker between requests (saves database reads and writes on the free plan) ----
+const MEM = globalThis.__HSMEM || (globalThis.__HSMEM = { meta: new Map(), base: new Map(), set: null, setT: 0, bumps: {}, bumpT: 0 });
+const caching = () => !(globalThis.__FAST_TEST || globalThis.__NO_CACHE) || !!globalThis.__CACHE_TEST;
+async function memo(key, ms, fn) { const c = MEM.base.get('m:' + key); if (caching() && c && Date.now() - c.at < ms) return c.v; const v = await fn(); if (caching()) MEM.base.set('m:' + key, { at: Date.now(), v }); return v; }
 async function getSettings(env) {
+  if (caching() && MEM.set && Date.now() - MEM.setT < 15000) return { ...MEM.set };
   const r = await env.DB.prepare('SELECT k, v FROM settings').all();
   const s = { ...DEFAULTS };
   for (const row of r.results || []) s[row.k] = row.v;
-  return s;
+  MEM.set = s; MEM.setT = Date.now();
+  return { ...s };
 }
 async function setSetting(env, k, v) {
   await env.DB.prepare('INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').bind(k, String(v)).run();
+  if (MEM.set) MEM.set[k] = String(v);
 }
 async function logEvent(env, level, src, msg, fix = '') {
   try {
@@ -142,8 +150,16 @@ async function logEvent(env, level, src, msg, fix = '') {
     if (Math.random() < 0.05) await env.DB.prepare('DELETE FROM events WHERE id < (SELECT MAX(id) - 1000 FROM events)').run();
   } catch (e) { /* logging must never break a request */ }
 }
+// call counters: added up in memory and saved together every 30 s (one write per counter instead of one per call)
 async function bump(env, k, by = 1) {
-  try { await env.DB.prepare('INSERT INTO stats(day, k, n) VALUES(?, ?, ?) ON CONFLICT(day, k) DO UPDATE SET n = n + excluded.n').bind(dayOf(), k, by).run(); } catch (e) { }
+  if (!caching()) { try { await env.DB.prepare('INSERT INTO stats(day, k, n) VALUES(?, ?, ?) ON CONFLICT(day, k) DO UPDATE SET n = n + excluded.n').bind(dayOf(), k, by).run(); } catch (e) { } return; }
+  const key = dayOf() + '|' + k; MEM.bumps[key] = (MEM.bumps[key] || 0) + by;
+  if (Date.now() - MEM.bumpT > 30000) await flushBumps(env);
+}
+async function flushBumps(env) {
+  const all = MEM.bumps; MEM.bumps = {}; MEM.bumpT = Date.now();
+  const st = Object.entries(all).map(([key, n]) => { const [day, k] = key.split('|'); return env.DB.prepare('INSERT INTO stats(day, k, n) VALUES(?, ?, ?) ON CONFLICT(day, k) DO UPDATE SET n = n + excluded.n').bind(day, k, n); });
+  if (st.length) try { await env.DB.batch(st); } catch (e) { for (const [key, n] of Object.entries(all)) MEM.bumps[key] = (MEM.bumps[key] || 0) + n; }
 }
 function isOwner(u, s) {
   if (!u || u.blocked) return false;
@@ -529,29 +545,35 @@ function stMeta(ti) {
     pc30e: ev['30m'] && typeof ev['30m'].priceChangePercentage === 'number' ? ev['30m'].priceChangePercentage : null,
     socS: classifyLinks(Object.values(ext).filter(x => typeof x === 'string')) };
 }
-async function metaGet(env, mints) {
-  const out = {};
-  for (let i = 0; i < mints.length; i += 90) {
-    const part = mints.slice(i, i + 90);
+async function metaGet(env, mints, fromDb) {
+  const out = {}, need = [], c = caching() && !fromDb, T = Date.now();
+  for (const m of mints) { const e = c && MEM.meta.get(m); if (e && T - e.at < 600000) out[m] = e.m; else need.push(m); }
+  for (let i = 0; i < need.length; i += 90) {
+    const part = need.slice(i, i + 90);
     const rows = (await env.DB.prepare(`SELECT * FROM token_meta WHERE mint IN (${part.map(() => '?').join(',')})`).bind(...part).all()).results || [];
-    for (const r of rows) { try { out[r.mint] = { ...JSON.parse(r.j), _dt: r.dex_t, _st: r.st_t, _ot: r.ord_t }; } catch (e) { } }
+    for (const r of rows) { try { const m = { ...JSON.parse(r.j), _dt: r.dex_t, _st: r.st_t, _ot: r.ord_t }; const e = MEM.meta.get(r.mint);
+      out[r.mint] = e && (e.m._dt || 0) > m._dt ? { ...m, ...e.m, _st: Math.max(m._st || 0, e.m._st || 0) } : m; if (caching()) MEM.meta.set(r.mint, { m: out[r.mint], at: T }); } catch (e) { } }
+    if (caching()) for (const mm of part) if (!out[mm]) { const e = MEM.meta.get(mm); if (e) out[mm] = e.m; }
   }
+  if (MEM.meta.size > 6000) { const cut = [...MEM.meta.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, 2000); for (const [k] of cut) MEM.meta.delete(k); }
   return out;
 }
-async function metaPut(env, patches, col) {   // patches: { mint: partial object }
+const memMeta = (mint, m) => { if (!caching()) return; const e = MEM.meta.get(mint); MEM.meta.set(mint, { m, at: e ? e.at : Date.now() }); };
+async function metaPut(env, patches, col, known) {   // patches: { mint: partial object }; known = metas the caller already has
   const ms = Object.keys(patches); if (!ms.length) return;
-  const cur = await metaGet(env, ms), t = now(), st = [];
+  const cur = known ? { ...(await metaGet(env, ms.filter(m => !known[m]), true)), ...known } : await metaGet(env, ms, true), t = now(), st = [];
   for (const m of ms) {
     const old = cur[m] || {}; const { _dt, _st, _ot, ...base } = old;
     const j = JSON.stringify({ ...base, ...patches[m] });
     st.push(env.DB.prepare(`INSERT INTO token_meta(mint, j, dex_t, st_t, ord_t) VALUES(?, ?, ?, ?, ?) ON CONFLICT(mint) DO UPDATE SET j = excluded.j,
       dex_t = MAX(token_meta.dex_t, excluded.dex_t), st_t = MAX(token_meta.st_t, excluded.st_t), ord_t = MAX(token_meta.ord_t, excluded.ord_t)`)
       .bind(m, j, col === 'dex' ? t : 0, col === 'st' ? t : 0, col === 'ord' ? t : 0));
+    if (caching()) { const e = MEM.meta.get(m), base2 = e ? e.m : old; memMeta(m, { ...base2, ...patches[m], ...(col === 'dex' ? { _dt: t } : col === 'st' ? { _st: t } : { _ot: t }) }); }
   }
   for (let i = 0; i < st.length; i += 50) await env.DB.batch(st.slice(i, i + 50));
 }
 // DexScreener: refresh tokens older than a minute, 30 per call
-async function dexRefresh(env, mints, metas) {
+async function dexRefresh(env, mints, metas, keep) {   // keep: coins worth saving to the database (wallet coins); the rest stays in memory
   const stale = mints.filter(m => !metas[m] || now() - (metas[m]._dt || 0) > 60);
   const chunks = []; for (let i = 0; i < stale.length; i += 30) chunks.push(stale.slice(i, i + 30));
   const patches = {};
@@ -566,8 +588,10 @@ async function dexRefresh(env, mints, metas) {
       } catch (e) { }
     }));
   }
-  await metaPut(env, patches, 'dex');
-  for (const [m, p] of Object.entries(patches)) metas[m] = { ...(metas[m] || {}), ...p, _dt: now() };
+  const save = {}, T = now();
+  for (const [m, p] of Object.entries(patches)) { metas[m] = { ...(metas[m] || {}), ...p, _dt: T }; memMeta(m, metas[m]);
+    if (!caching() || !keep || keep.has(m)) { const e = MEM.meta.get(m); if (!caching() || !e || !e.pt || T - e.pt > 600) { save[m] = p; if (e) e.pt = T; } } }
+  await metaPut(env, save, 'dex', metas);
 }
 // Solana Tracker: one call at a time (your plan answers 429 to bursts), shared lock so only one worker runs it
 async function stWork(env, mints, wantOrders) {
@@ -684,6 +708,46 @@ function parseFilters(raw, full) {
 // 15 buys in 5 min ≈ 30, 200 ≈ 60, 1,000+ with a strong spike ≈ 90+
 const mktScore = (b5, ratio) => Math.max(1, Math.min(99, Math.round(25 * Math.log10(1 + (b5 || 0)) + 6 * Math.min(5, ratio || 0))));
 const inR = (v, r) => !r || (v != null && (r.min == null || v >= r.min) && (r.max == null || v <= r.max));   // filter on + no data → hidden
+// KOL / smart (and the user's own) wallet buys per token + wallet. Site wallets are shared by everyone, so that part is
+// worked out once every 45 s and kept in memory; only the time window is scanned, then 48 h of history for the coins found.
+const AGG = (sel, extra) => `SELECT t.mint, t.wallet, ${sel} SUM(t.sol) bsol, COUNT(*) bn, MIN(t.ts) bfirst FROM trades t ${extra}`;
+async function pairHist(env, mints, since, minBuy, wallets) {
+  const out = {};
+  for (let i = 0; i < mints.length; i += 80) {
+    const part = mints.slice(i, i + 80), wq = wallets ? ` AND wallet IN (${wallets.map(() => '?').join(',')})` : '';
+    const rs = (await env.DB.prepare(`SELECT mint, wallet, MAX(CASE WHEN side = 'buy' AND sol >= ? THEN ts END) blast, SUM(CASE WHEN side = 'buy' THEN amt ELSE 0 END) bamt,
+      SUM(CASE WHEN side = 'buy' AND amt > 0 THEN sol ELSE 0 END) bsolA, SUM(CASE WHEN side = 'sell' THEN amt ELSE 0 END) samt, SUM(CASE WHEN side = 'sell' THEN 1 ELSE 0 END) sn
+      FROM trades WHERE mint IN (${part.map(() => '?').join(',')}) AND ts > ?${wq} GROUP BY mint, wallet`).bind(minBuy, ...part, since, ...(wallets || [])).all()).results || [];
+    for (const r of rs) out[r.mint + '|' + r.wallet] = r;
+  }
+  return out;
+}
+async function trackedRows(env, t, win, minBuy, uid, follow) {
+  const DB = env.DB, since = t - 48 * 3600;
+  let site = [];
+  if (follow) {
+    const k = win + '|' + minBuy, c = MEM.base.get(k);
+    if (caching() && c && Date.now() - c.at < 45000) site = c.rows;
+    else {
+      const rs = (await DB.prepare(AGG('sw.kind, sw.name, sw.handle,', `JOIN site_wallets sw ON sw.wallet = t.wallet AND sw.hidden = 0 WHERE t.ts > ? AND t.side = 'buy' AND t.sol >= ? GROUP BY t.mint, t.wallet LIMIT 6000`)).bind(t - win, minBuy).all()).results || [];
+      const h = await pairHist(env, [...new Set(rs.map(r => r.mint))], since, minBuy);
+      site = rs.map(r => ({ ...(h[r.mint + '|' + r.wallet] || {}), ...r, uname: null }));
+      if (caching()) MEM.base.set(k, { at: Date.now(), rows: site });
+    }
+  }
+  if (uid < 0) return site;
+  const mine = (await DB.prepare('SELECT wallet, kind, name FROM user_wallets WHERE user_id = ?').bind(uid).all()).results || [];
+  if (!mine.length) return site;
+  const siteSet = new Set(site.map(r => r.wallet)), ws = mine.map(x => x.wallet), info = Object.fromEntries(mine.map(x => [x.wallet, x]));
+  const own = [];
+  for (let i = 0; i < ws.length; i += 80) {
+    const part = ws.slice(i, i + 80);
+    own.push(...((await DB.prepare(AGG('', `WHERE t.wallet IN (${part.map(() => '?').join(',')}) AND t.ts > ? AND t.side = 'buy' AND t.sol >= ? GROUP BY t.mint, t.wallet`)).bind(...part, t - win, minBuy).all()).results || []));
+  }
+  const h = await pairHist(env, [...new Set(own.map(r => r.mint))], since, minBuy, ws);
+  const ownRows = own.filter(r => !siteSet.has(r.wallet) || !follow).map(r => ({ ...(h[r.mint + '|' + r.wallet] || {}), ...r, kind: info[r.wallet].kind || 'smart', name: null, handle: '', uname: info[r.wallet].name || '' }));
+  return follow ? site.concat(ownRows) : ownRows;
+}
 async function hotFeed(req, env, s, u, full, later, q, spikes) {
   const DB = env.DB, t = now(), uid = u ? u.id : -1, follow = !u || u.follow !== 0;
   const RU = rulesOf(s), rh = spikes ? RU.spk : RU.hot, LPS = await lpState(env, s);
@@ -697,16 +761,7 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
   let toks = [];
   if (tracked) {
     // one row per token + wallet: buys in the window (0.1 SOL or more), token amounts for "still holding", last buy
-    const rows = (await DB.prepare(`SELECT t.mint, t.wallet, COALESCE(sw.kind, uw.kind, 'smart') kind, sw.name, sw.handle, uw.name uname,
-        SUM(CASE WHEN t.side = 'buy' AND t.ts > ?1 AND t.sol >= ?4 THEN t.sol ELSE 0 END) bsol,
-        SUM(CASE WHEN t.side = 'buy' AND t.ts > ?1 AND t.sol >= ?4 THEN 1 ELSE 0 END) bn,
-        MIN(CASE WHEN t.side = 'buy' AND t.ts > ?1 AND t.sol >= ?4 THEN t.ts END) bfirst,
-        MAX(CASE WHEN t.side = 'buy' AND t.sol >= ?4 THEN t.ts END) blast,
-        SUM(CASE WHEN t.side = 'buy' THEN t.amt ELSE 0 END) bamt, SUM(CASE WHEN t.side = 'buy' AND t.amt > 0 THEN t.sol ELSE 0 END) bsolA,
-        SUM(CASE WHEN t.side = 'sell' THEN t.amt ELSE 0 END) samt, SUM(CASE WHEN t.side = 'sell' THEN 1 ELSE 0 END) sn
-      FROM trades t LEFT JOIN site_wallets sw ON sw.wallet = t.wallet AND sw.hidden = 0 LEFT JOIN user_wallets uw ON uw.wallet = t.wallet AND uw.user_id = ?2
-      WHERE t.ts > ?3 AND (sw.wallet IS NOT NULL OR uw.wallet IS NOT NULL)${follow ? '' : ' AND uw.wallet IS NOT NULL'}
-      GROUP BY t.mint, t.wallet HAVING bn > 0 LIMIT 6000`).bind(t - win, uid, t - 48 * 3600, minBuy).all()).results || [];
+    const rows = await trackedRows(env, t, win, minBuy, uid, follow);
     const by = {};
     for (const r of rows) {
       if (!kinds.includes(r.kind)) continue;
@@ -728,7 +783,7 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
     toks = (await marketMints(env, R(rh, 'listSize') || 1500)).map(mint => ({ mint, market: true }));
   }
   const mints = toks.map(x => x.mint), metas = await metaGet(env, mints);
-  await dexRefresh(env, mints, metas);
+  await dexRefresh(env, mints, metas, new Set(toks.filter(x => !x.market).map(x => x.mint)));
   const needST = mints.filter(m => !metas[m] || now() - (metas[m]._st || 0) > 240).slice(0, 40);
   if (needST.length || f.ads) later(stWork(env, tracked && !ALL ? mints.slice(0, 60) : needST, f.ads).catch(() => 0));
   const px = await solPrice();
@@ -1334,7 +1389,7 @@ async function owner(req, env, route, s, se, later) {
     const st = await DB.prepare('SELECT n FROM stats WHERE day = ? AND k = ?').bind(dayOf(t), 'req').first();
     const events = (await DB.prepare("SELECT ts, level, src, msg, fix FROM events WHERE level IN ('error','warn') ORDER BY id DESC LIMIT 30").all()).results;
     if (run) await logEvent(env, 'info', 'health', 'Full check run');
-    const tr = await DB.prepare('SELECT COUNT(*) n FROM trades WHERE ts > ?').bind(t - 86400).first();
+    const tr = await memo('tr24', 60000, () => DB.prepare('SELECT COUNT(*) n FROM trades WHERE ts > ?').bind(t - 86400).first());
     return json(req, { ok: true, health: { server: 'ok', db, keys, requestsToday: st ? st.n : 0, events, hook: { on: !!s.hook_id, err: s.hook_err || '', trades24h: tr ? tr.n : 0 } } });
   }
   if (route === 'events/clear' && req.method === 'POST') {
@@ -1344,7 +1399,7 @@ async function owner(req, env, route, s, se, later) {
 
   // ---- live tracking ----
   if (route === 'hook' && req.method === 'GET') {
-    const r = await DB.batch([DB.prepare('SELECT COUNT(*) n, MAX(ts) last FROM trades WHERE ts > ?').bind(t - 86400), DB.prepare('SELECT COUNT(*) n FROM site_wallets WHERE hidden = 0'), DB.prepare('SELECT COUNT(DISTINCT wallet) n FROM user_wallets')]);
+    const r = await memo('hook', 60000, () => DB.batch([DB.prepare('SELECT COUNT(*) n, MAX(ts) last FROM trades WHERE ts > ?').bind(t - 86400), DB.prepare('SELECT COUNT(*) n FROM site_wallets WHERE hidden = 0'), DB.prepare('SELECT COUNT(DISTINCT wallet) n FROM user_wallets')]));
     const a = r[0].results[0] || {};
     return json(req, { ok: true, hook: { on: !!s.hook_id, id: s.hook_id || '', count: +s.hook_count || 0, synced: +s.hook_synced || 0, err: s.hook_err || '',
       trades24h: a.n || 0, lastTrade: a.last || 0, siteWallets: r[1].results[0].n, userWallets: r[2].results[0].n } });
