@@ -42,7 +42,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .cd{background:var(--card);border-radius:14px;padding:12px 16px;margin-bottom:14px}
 .sub2{font-size:13px;color:var(--tx2);margin:14px 0 -2px;font-weight:600}
 .hd{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;min-height:28px}.ht{font-weight:600;font-size:17px}
-.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .plain .kp{background:var(--card)}.kp{background:var(--card2);border-radius:12px;padding:11px 12px}.kn{font-size:24px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums;letter-spacing:-.3px}
 .row{display:flex;justify-content:space-between;align-items:center;gap:12px;border-top:.5px solid var(--line);padding:11px 0;min-height:48px;position:relative}
 .row:first-child,.hd+.row{border-top:0}.rl{min-width:0;flex:1}.rl>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -459,25 +459,28 @@ function paySheetO(p) {
 }
 
 // ---------- Wallets ----------
-const WS = { kind: 'all', sort: 'new', q: '', shown: 10, sel: null, rows: [], total: 0, summary: {}, bal: {} };
+const WS = { kind: 'all', sort: 'new', q: '', shown: 10, sel: null, rows: [], total: 0, summary: {}, bal: {}, addAs: 'auto' };
 let WVIEW = 'manage';
 async function Wallets() {
   const seg = `<div class="seg">${[['manage', 'Manage'], ['find', 'Find wallets']].map(([k, l]) => `<button class="${WVIEW === k ? 'on' : ''}" data-wv="${k}">${l}</button>`).join('')}</div>`;
   const bindSeg = () => document.querySelectorAll('[data-wv]').forEach(b => b.onclick = () => { if (WVIEW === b.dataset.wv) return; buzz(5); WVIEW = b.dataset.wv; Wallets(); });
   if (WVIEW === 'find') { TRK = null; $('#app').innerHTML = header('Wallets', 'Leaderboards') + seg + '<div id="fw"></div>'; bindSeg(); FindWallets($('#fw')); return; }
-  $('#app').innerHTML = header('Wallets', 'The KOL and smart wallets that power the site') + seg + `
+  $('#app').innerHTML = header('Wallets', 'The KOL, smart and dev wallets that power the site') + seg + `
   <div class="cd" id="wsum"><span class="spin"></span></div>
   <div class="cd"><div class="hd"><span class="ht">Add wallets</span><label class="lk">⬆ Upload .txt / .csv<input type="file" id="wf" accept=".txt,.csv,text/plain" hidden></label></div>
+   <div class="seg" id="wadd" style="margin-bottom:8px">${[['auto', 'Auto'], ['kol', 'KOL'], ['smart', 'Smart'], ['dev', 'Dev']].map(([k, l]) => `<button class="${WS.addAs === k ? 'on' : ''}" data-a="${k}">${l}</button>`).join('')}</div>
    <textarea id="wt" placeholder="7xKp…3fQa Ansem @blknoiz06&#10;Hq2m…9LwE Cupsey&#10;9fRt…kL2p"></textarea>
-   <div class="mu mt">One per line: wallet, name, @handle. With @handle = KOL, without = smart. Add the word kol or smart to force it.</div>
+   <div class="mu mt" id="whint"></div>
    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:8px"><span class="mu" id="wp">Paste wallets to see a preview</span><button class="bt bp" id="ws" disabled>Save</button></div></div>
   <div class="cd" style="padding:2px 16px"><div class="row tap" style="margin:0 -16px;padding:9px 16px" id="gofind"><div class="sq" style="background:#30d158">${svg('search')}</div><div class="rl"><div>Find wallets</div><div class="mu">Axiom · Solana Tracker · Pump.fun · Birdeye · GMGN · Kolscan</div></div><span class="chev">›</span></div></div>
   <div class="cd"><div class="hd"><span class="ht">All wallets</span><div style="display:flex;gap:6px;align-items:center"><button class="lk" id="wsel">Select</button><button class="dots" id="wtop" aria-label="More">${svg('dots')}</button></div></div>
    <div class="search">${svg('search')}<input id="wq" type="search" placeholder="Search wallet, name, @handle" value="${esc(WS.q)}"></div>
    <div class="chips mt" id="wk"></div>
-   <select id="wso" style="margin-bottom:6px"><option value="new">Sort: newest first</option><option value="old">Sort: oldest first</option><option value="name">Sort: name A–Z</option><option value="kind">Sort: KOL first</option></select>
+   <select id="wso" style="margin-bottom:6px"><option value="new">Sort: newest first</option><option value="old">Sort: oldest first</option><option value="name">Sort: name A–Z</option><option value="kind">Sort: by type</option></select>
    <div id="wl"><span class="spin"></span></div></div>`;
   $('#gofind').onclick = () => { WVIEW = 'find'; Wallets(); window.scrollTo(0, 0); };
+  const hint = () => { $('#whint').textContent = WS.addAs === 'auto' ? 'One per line: wallet, name, @handle. With @handle = KOL, without = smart. Add the word kol, smart or dev to force it.' : `One per line: wallet, name, @handle. Every wallet is saved as ${{ kol: 'KOL', smart: 'Smart', dev: 'Dev' }[WS.addAs]}.`; };
+  hint(); $('#wadd').querySelectorAll('[data-a]').forEach(b => b.onclick = () => { buzz(5); WS.addAs = b.dataset.a; $('#wadd').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); hint(); previewAdd(); });
   bindSeg();
   $('#wso').value = WS.sort;
   $('#wso').onchange = e => { WS.sort = e.target.value; WS.shown = 10; loadW(); };
@@ -497,16 +500,16 @@ let previewRun = 0;
 async function previewAdd() {
   const text = $('#wt').value, wp = $('#wp'), ws = $('#ws'), run = ++previewRun;
   if (!text.trim()) { wp.textContent = 'Paste wallets to see a preview'; ws.disabled = true; return; }
-  const parts = chunksOf(text), p = { add: 0, kol: 0, smart: 0, dup: 0, bad: 0 };
+  const parts = chunksOf(text), p = { add: 0, kol: 0, smart: 0, dev: 0, dup: 0, bad: 0 };
   try {
     for (let i = 0; i < parts.length; i++) {
       if (run !== previewRun) return;
       if (parts.length > 1) wp.innerHTML = `<span class="spin"></span> Checking ${fmt(Math.min((i + 1) * CHUNK, text.split(/\r?\n/).filter(l => l.trim()).length))}…`;
-      const r = (await api('/api/owner/wallets/add', { body: { text: parts[i], dry: true } })).preview;
+      const r = (await api('/api/owner/wallets/add', { body: { text: parts[i], dry: true, kind: WS.addAs } })).preview;
       for (const k in p) p[k] += r[k] || 0;
     }
     if (run !== previewRun) return;
-    wp.innerHTML = `<span style="color:var(--ok)">${fmt(p.add)} new</span> · ${fmt(p.kol)} KOL · ${fmt(p.smart)} smart` + (p.dup ? ` · <span style="color:var(--wa)">${fmt(p.dup)} already there</span>` : '') + (p.bad ? ` · <span style="color:var(--er)">${fmt(p.bad)} not valid</span>` : '');
+    wp.innerHTML = `<span style="color:var(--ok)">${fmt(p.add)} new</span> · ${fmt(p.kol)} KOL · ${fmt(p.smart)} smart${p.dev ? ` · ${fmt(p.dev)} dev` : ''}` + (p.dup ? ` · <span style="color:var(--wa)">${fmt(p.dup)} already there</span>` : '') + (p.bad ? ` · <span style="color:var(--er)">${fmt(p.bad)} not valid</span>` : '');
     ws.disabled = !p.add; ws.textContent = p.add ? `Save ${fmt(p.add)}` : 'Save';
   } catch (e) { wp.textContent = e.message; }
 }
@@ -515,7 +518,7 @@ async function saveAdd() {
   for (let i = 0; i < parts.length; i++) {
     if (parts.length > 1) wp.innerHTML = `<span class="spin"></span> Saving batch ${i + 1} of ${parts.length} · ${fmt(tot.add)} added so far — keep this page open`;
     let r, tries = 0;
-    while (true) { try { r = (await api('/api/owner/wallets/add', { body: { text: parts[i], source: src } })).result; break; } catch (e) { if (++tries >= 3) { wp.innerHTML = `<span class="err">Stopped at batch ${i + 1} of ${parts.length}: ${esc(e.message)}. ${fmt(tot.add)} were saved — tap Save again to continue (saved ones are skipped).</span>`; loadW(); throw e; } await new Promise(res => setTimeout(res, 2000 * tries)); } }
+    while (true) { try { r = (await api('/api/owner/wallets/add', { body: { text: parts[i], source: src, kind: WS.addAs } })).result; break; } catch (e) { if (++tries >= 3) { wp.innerHTML = `<span class="err">Stopped at batch ${i + 1} of ${parts.length}: ${esc(e.message)}. ${fmt(tot.add)} were saved — tap Save again to continue (saved ones are skipped).</span>`; loadW(); throw e; } await new Promise(res => setTimeout(res, 2000 * tries)); } }
     tot.add += r.add; tot.dup += r.dup;
   }
   $('#wt').value = ''; delete $('#wt').dataset.src; $('#wp').textContent = 'Paste wallets to see a preview'; $('#ws').disabled = true; $('#ws').dataset.t = 'Save'; $('#ws').dataset.stay = '1';
@@ -535,10 +538,10 @@ const tier = s => s == null ? '' : s >= 500 ? '🐋 ' : s >= 100 ? '🦈 ' : '�
 function drawW() {
   const s = WS.summary; if (!$('#wl')) return;
   $('#wsum').innerHTML = `<div class="hd"><span class="ht">Site wallets · ${fmt(s.total)}</span><span class="pl ne" id="wHk">Tracking…</span></div>
-   <div class="g2"><div class="kp"><div class="mu">KOL</div><div class="kn">${fmt(s.kol)}</div></div><div class="kp"><div class="mu">Smart</div><div class="kn">${fmt(s.smart)}</div></div></div>
+   <div class="g3"><div class="kp"><div class="mu">KOL</div><div class="kn">${fmt(s.kol)}</div></div><div class="kp"><div class="mu">Smart</div><div class="kn">${fmt(s.smart)}</div></div><div class="kp"><div class="mu">Dev</div><div class="kn">${fmt(s.dev || 0)}</div></div></div>
    ${s.hidden ? `<div class="mu mt">${fmt(s.hidden)} hidden from users</div>` : ''}`;
   api('/api/owner/hook').then(j => { const e = $('#wHk'), h = j.hook; if (!e) return; const on = h.on && !h.err; e.className = 'pl ' + (on ? 'ok' : h.err ? 'er' : 'ne'); e.textContent = on ? `Live · ${fmt(h.count)}` : h.err ? 'Tracking problem' : 'Tracking off'; e.onclick = () => { location.hash = 'more/site'; }; }).catch(() => { });
-  $('#wk').innerHTML = [['all', 'All'], ['kol', 'KOL'], ['smart', 'Smart'], ['hidden', 'Hidden']].map(([k, l]) => `<span class="ch ${WS.kind === k ? 'on' : ''}" data-k="${k}">${l}</span>`).join('');
+  $('#wk').innerHTML = [['all', 'All'], ['kol', 'KOL'], ['smart', 'Smart'], ['dev', 'Dev'], ['hidden', 'Hidden']].map(([k, l]) => `<span class="ch ${WS.kind === k ? 'on' : ''}" data-k="${k}">${l}</span>`).join('');
   $('#wk').querySelectorAll('.ch').forEach(c => c.onclick = () => { WS.kind = c.dataset.k; WS.shown = 10; loadW(); });
   $('#wsel').textContent = WS.sel ? 'Done' : 'Select';
   const sel = WS.sel;
@@ -550,7 +553,7 @@ function drawW() {
     return `${sel ? '' : `<div class="swr" data-sw="${r.wallet}"><div class="swa"><button style="background:#ff9f0a" data-swh>${r.hidden ? 'Show' : 'Hide'}</button><button style="background:#ff453a" data-swd>Delete</button></div>`}<div class="row" ${sel ? '' : 'style="margin:0 -16px;padding-left:16px;padding-right:16px"'}>${sel ? `<input type="checkbox" class="ck" data-s="${r.wallet}" ${sel.has(r.wallet) ? 'checked' : ''}>` : ''}
      <div class="rl"><div>${esc(r.name || short(r.wallet))} ${r.handle ? `<span class="mu">@${esc(r.handle)}</span>` : ''}</div>
       <div class="mu">${r.name ? short(r.wallet) + ' · ' : ''}${b == null ? '' : tier(b) + b.toLocaleString('en-US', { maximumFractionDigits: 1 }) + ' SOL · '}added ${ago(r.added)}</div></div>
-     <span class="pl ${r.hidden ? 'wa' : r.kind === 'kol' ? 'ac' : 'ne'}">${r.hidden ? 'Hidden' : r.kind === 'kol' ? 'KOL' : 'Smart'}</span>
+     <span class="pl ${r.hidden ? 'wa' : r.kind === 'kol' ? 'ac' : r.kind === 'dev' ? 'ok' : 'ne'}">${r.hidden ? 'Hidden' : r.kind === 'kol' ? 'KOL' : r.kind === 'dev' ? 'Dev' : 'Smart'}</span>
      ${sel ? '' : `<button class="dots" data-m="${r.wallet}" aria-label="More">${svg('dots')}</button>`}</div>${sel ? '' : '</div>'}`;
   }).join('');
   if (WS.balErr) html += `<div class="mu3">${esc(WS.balErr)}</div>`;
@@ -587,7 +590,7 @@ function editW(r) {
   sheet(`<h3>Edit wallet</h3><div class="addr mu" style="margin-bottom:10px">${esc(r.wallet)}</div>
    <div class="field"><label>Name</label><input id="en" value="${esc(r.name)}" maxlength="40"></div>
    <div class="field"><label>X handle (without @)</label><input id="eh" value="${esc(r.handle)}" maxlength="30"></div>
-   <div class="field"><label>Type</label><select id="ek"><option value="kol">KOL</option><option value="smart">Smart</option></select></div>
+   <div class="field"><label>Type</label><select id="ek"><option value="kol">KOL</option><option value="smart">Smart</option><option value="dev">Dev</option></select></div>
    <div class="row"><span>Hidden from users</span><button class="tg ${r.hidden ? 'on' : ''}" id="eH"></button></div>
    <div class="g2 mt"><button class="bt" onclick="closeSheet()">Cancel</button><button class="bt bp" id="es">Save</button></div>`, bg => {
     bg.querySelector('#ek').value = r.kind;
@@ -993,7 +996,7 @@ function More() {
    <div class="sec">Account</div>
    <div class="cd" style="padding:2px 16px"><div class="row"><div class="sq" style="background:#5e5ce6;border-radius:50%">${esc((me.email || me.wallet || '?')[0].toUpperCase())}</div><div class="rl"><div>${esc(me.email || short(me.wallet))}</div><div class="mu">Owner</div></div></div>
     <div class="row tap" id="so" style="margin:0 -16px;padding:9px 16px;color:var(--er)"><div class="sq" style="background:#ff453a">${svg('out')}</div><span style="flex:1">Sign out</span></div></div>
-   <div class="mu3 center" style="margin-top:18px">Holder Scan owner · server v28</div>`;
+   <div class="mu3 center" style="margin-top:18px">Holder Scan owner · server v29</div>`;
   $('#so').onclick = signOut;
 }
 
@@ -1005,7 +1008,10 @@ const RULE_META = {
     ['Whole market', [['listSize', 'Token list size', 'cnt', 'noswitch'], ['mk5Buys', 'Buys in last 5 min, at least', 'cnt'], ['mk5Vol', 'Volume in last 5 min, at least', 'usd'], ['mkPace', 'Faster than normal, at least', 'x'], ['mkDead', 'Hide dead: no buys in', 'min']]],
     ['Quality (all modes)', [['qLiq', 'Liquidity at least', 'usd'], ['qHolders', 'Holders at least', 'cnt'], ['qBundler', 'Bundler at most', 'pct'], ['qTop10', 'Top 10 holders at most', 'pct']]]],
   spk: [['Spikes tab', [['win', 'Time window', 'min', 'noswitch'], ['buys', 'Buys at least', 'cnt', 'noswitch'], ['minBuySol', 'Smallest buy that counts', 'sol'], ['market', 'Count whole market too', null], ['mBuys', 'Whole market: buys in window, at least', 'cnt']]],
-    ['Quality', [['qLiq', 'Liquidity at least', 'usd'], ['qBundler', 'Bundler at most', 'pct']]]]
+    ['Quality', [['qLiq', 'Liquidity at least', 'usd'], ['qBundler', 'Bundler at most', 'pct']]]],
+  dev: [['Dev feed', [['tab', 'Dev tab in the Feed', null], ['launches', 'New launches by tracked devs', null], ['buys', 'Dev buys', null], ['minBuySol', 'Smallest dev buy', 'sol'], ['migOnly', 'Only devs with a migrated token', null]]],
+    ['In other tabs', [['inHot', 'Count dev wallets in Hot', null], ['badge', 'Dev badge on cards', null]]],
+    ['Users', [['users', 'Users can track devs', null]]]]
 };
 const RU_FMT = { sol: v => v + ' SOL', cnt: v => fmt(v), usd: v => '$' + Number(v).toLocaleString('en-US'), x: v => v + '×', min: v => v + ' min', pct: v => v + '%' };
 let RTAB = 'hot', RUL = null;
@@ -1015,12 +1021,13 @@ async function FeedRules() {
   drawRules();
 }
 function drawRules() {
-  $('#app').innerHTML = header('Feed rules', 'Rules the server uses for Hot and Spikes before people\'s own filters. Off = not used.') +
-   `<div class="seg" id="rtab">${[['hot', 'Hot'], ['spk', 'Spikes']].map(([k, l]) => `<button class="${RTAB === k ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div>` +
+  $('#app').innerHTML = header('Feed rules', 'Rules the server uses for Hot, Spikes and Dev before people\'s own filters. Off = not used.') +
+   `<div class="seg" id="rtab">${[['hot', 'Hot'], ['spk', 'Spikes'], ['dev', 'Dev']].map(([k, l]) => `<button class="${RTAB === k ? 'on' : ''}" data-t="${k}">${l}</button>`).join('')}</div>` +
    RULE_META[RTAB].map(([title, rows]) => `<div class="sec">${esc(title)}</div><div class="cd" style="padding:2px 16px">${rows.map(r => {
      if (r[2] === 'lock') return `<div class="row"><span class="rl">${esc(r[0])}</span><span class="mu">Always on 🔒</span></div>`;
      const [k, label, unit, opt] = r, x = RUL[RTAB][k] || {}, on = opt === 'noswitch' ? true : !!x.on;
      return `<div class="row" style="${on ? '' : 'opacity:.55'}"><span class="rl">${esc(label)}</span>${unit ? `<button class="ch" data-v="${k}" style="margin-right:6px">${RU_FMT[unit](x.v)} ✎</button>` : ''}${opt === 'noswitch' ? '' : `<button class="tg ${x.on ? 'on' : ''}" data-s="${k}" aria-label="${esc(label)}"></button>`}</div>`; }).join('')}</div>`).join('') +
+   (RTAB === 'dev' ? `<div class="mu3" style="margin:10px 4px 0">"Only devs with a migrated token" uses each dev's record from the token sheet's Dev tab — devs nobody has opened yet are hidden while it is on. Wallet limits (Free / Paid) are in Site control → Content and limits. Dev wallets list: Wallets → Dev.</div>` : '') +
    '<div class="mu3 center" style="margin-top:12px">Changes apply to everyone within a minute.</div>';
   $('#rtab').querySelectorAll('button').forEach(b => b.onclick = () => { RTAB = b.dataset.t; drawRules(); });
   const save = async (k, patch) => { const body = { rules: { [RTAB]: { [k]: { ...RUL[RTAB][k], ...patch } } } }; RUL = (await api('/api/owner/rules', { body })).rules; drawRules(); toast('Saved'); };
