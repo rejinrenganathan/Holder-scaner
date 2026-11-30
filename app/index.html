@@ -76,7 +76,11 @@ button,input,textarea{font:inherit;color:inherit}
 .ipk{background:#1c1c1e;border-radius:16px;width:100%;max-width:500px;padding:12px 16px calc(16px + env(safe-area-inset-bottom))}.iin{width:100%;margin-top:14px;background:#2c2c2e;border:0;border-radius:12px;padding:14px;font-size:20px;color:#fff;box-sizing:border-box}
 .hwin{display:flex;gap:6px;align-items:center;margin-bottom:12px}.hwin .ch{flex:1;text-align:center;padding-left:0;padding-right:0;margin:0}.hfb{position:relative;flex:none;width:42px;height:36px;border-radius:18px;border:0;background:var(--acc);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer}
 .hdot{position:absolute;top:3px;right:4px;width:9px;height:9px;border-radius:50%;border:2px solid #000}.hdot.ok{background:#30d158}.hdot.off{background:#ff453a}
-.lvp{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;color:#30d158;background:rgba(48,209,88,.14);padding:3px 9px;border-radius:10px}.lvp span{width:7px;height:7px;border-radius:50%;background:#30d158}.lvp.bad{color:#ff453a;background:rgba(255,69,58,.14)}.lvp.bad span{background:#ff453a}
+.lvp{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;color:#30d158;background:rgba(48,209,88,.14);padding:3px 9px;border-radius:10px}.lvp span{width:7px;height:7px;border-radius:50%;background:#30d158}.lvp.bad{color:#8e8e93;background:#1c1c1e;cursor:pointer}.lvp.bad span{background:#8e8e93}
+.emp{text-align:center;padding:72px 18px 56px}.emp-t{font-size:22px;font-weight:500;letter-spacing:-.3px}.emp-s{color:var(--tx2,#8e8e93);font-size:14px;margin-top:6px;line-height:1.4}
+.emp-c{display:block;width:100%;max-width:300px;margin:28px auto 0;background:#fff;color:#000;border:0;border-radius:16px;padding:14px;font-size:16px;font-weight:500;cursor:pointer}
+.emp-l{background:none;border:0;color:#8e8e93;font-size:15px;margin-top:16px;cursor:pointer;padding:6px 10px}.emp-l.b{color:var(--acc,#0a84ff)}
+#hshow{background:#fff;color:#000;border-radius:16px}#hshow.none{background:#2c2c2e;color:#8e8e93}#hshow.off{background:#2c2c2e;color:#ff9f0a}
 .trd{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.trd .bt{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--tx,#fff);font-weight:600}.trd img,.trd .lg{width:22px;height:22px;border-radius:6px;flex:none}.trd .lg{display:inline-flex;align-items:center;justify-content:center;background:var(--card);font-size:12px;font-weight:700}.trd .ar{opacity:.5;font-size:13px}.bt:active{transform:scale(.97);opacity:.8}.bp{background:var(--acc);color:#fff}.bd{color:var(--er)}.bt[disabled]{opacity:.4}.wide{width:100%;display:block}
 .g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .kp{background:var(--card2);border-radius:12px;padding:10px 12px}.kn{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
@@ -382,7 +386,8 @@ const RANGES = {
   ubr: ['Unique buyers', 'cnt', ['50', '100', '500', '2K']], bsr: ['Buy / sell ratio', 'x', ['1', '1.5', '2', '5']], hld: ['Total holders', 'cnt', ['100', '500', '1K', '5K']],
   btx: ['Buy txns', 'cnt', ['50', '200', '500', '1K']], stx: ['Sell txns', 'cnt', ['50', '200', '500', '1K']]
 };
-const fmtR = (k, v) => { const t = RANGES[k][1]; return t === 'dur' ? fDur(v) : t === 'usd' ? fUsd(v) : t === 'pct' ? Math.round(v * 10) / 10 + '%' : t === 'sol' ? '◎' + v : t === 'x' ? v + '×' : fmt(v); };
+const usdC = v => fUsd(v).replace(/\.0+(?=[KMB]\b|[KMB]$)/, '').replace(/(\.\d)0(?=[KMB])/, '$1');   // $300.0K → $300K, $50.00M → $50M
+const fmtR = (k, v) => { const t = RANGES[k][1]; return t === 'dur' ? fDur(v) : t === 'usd' ? usdC(v) : t === 'pct' ? Math.round(v * 10) / 10 + '%' : t === 'sol' ? '◎' + v : t === 'x' ? v + '×' : fmt(v); };
 const parseR = (k, s) => RANGES[k][1] === 'dur' ? parseDur(s) : parseAmt(s);
 function activeList() {
   const L = [], d = HF0();
@@ -415,16 +420,11 @@ async function HotFeed(quiet) {
     $('#hfb').onclick = () => hotSheet();
     $('#fnote').style.display = 'none';
   }
-  let j; try { j = await api(hotQuery()); } catch (e) { liveDot(false); if (e.message !== 'down' && $('#fl')) $('#fl').innerHTML = `<div class="cd err">${esc(e.message)}</div>`; return; }
+  let j; try { j = await api(hotQuery()); } catch (e) { return feedFail(e, Feed); }
   liveDot(true); devCount(j.devNew);
   if (tab !== 'feed' || FS.tab !== 'hot' || !$('#fl')) return;
   for (const t of j.tokens) META.set(t.mint, { t: Date.now(), d: { sym: t.sym, name: t.name, img: t.img, mc: t.mc, liq: t.liq, ch1: t.ch1, ch5: t.pc && t.pc['5m'], ch24: t.pc && t.pc['24h'], age: t.created ? t.created * 1000 : null, url: t.url || null, pair: t.pair || null } });
-  if (!j.tokens.length) {
-    const D = j.diag || {}, why = [];
-    if (!D.checked) why.push(j.mode === 'all' ? 'No token list from Solana Tracker and no wallet buys yet — try again in a minute' : 'No KOL or smart buys in this time (is live tracking on?)');
-    else { why.push(`Checked ${fmt(D.checked)} tokens`); if (D.noLp) why.push(`${fmt(D.noLp)} not from a launchpad${j.waiting ? ' yet' : ''}`); if (D.lpOff) why.push(`${fmt(D.lpOff)} from launchpads that are off`); if (D.unsafe) why.push(`${fmt(D.unsafe)} unsafe`);
-      if (D.rules) why.push(`${fmt(D.rules)} outside the site rules`); if (D.filters) why.push(`${fmt(D.filters)} hidden by your filters`); }
-    $('#fl').innerHTML = `<div class="cd center mu" style="padding:24px 16px">${j.waiting ? 'Checking tokens — they show up here in a few seconds.' : 'No tokens match right now.'}<div class="mu3" style="margin-top:8px">${esc(why.join(' · '))}</div></div>`; return autoRefresh(Feed); }
+  if (!j.tokens.length) { hotEmpty(j); return autoRefresh(Feed); }
   const fake = j.locked ? Array.from({ length: Math.min(4, j.locked) }, (_, i) => `<div class="tk"><div class="av">??</div><div class="tm"><div class="t1">$LOCKED${i + 1}</div><div class="t2">2 KOL · 1 smart · 12 SOL in</div></div><div class="tr"><div class="t1">$420K</div><div class="t2 up">+38%</div></div></div>`).join('') : '';
   $('#fl').innerHTML = `<div class="tl">${j.tokens.map(hotRow).join('')}</div>` + (j.locked ? `<div class="lockwrap"><div class="cd blur" style="padding:2px 16px">${fake}</div><div class="unlock">${lockCard(j.locked, 'tokens')}</div></div>` : '');
   bindRows($('#fl'));
@@ -530,25 +530,29 @@ async function TabFeed(quiet) {
     $('#fnote').style.display = 'none';
   }
   const tb = FS.tab;
-  let j; try { j = await api(`/api/feed?tab=${tb}&win=${FS.win}&ks=${KS.s}`); } catch (e) { liveDot(false); if (e.message !== 'down' && $('#fl')) $('#fl').innerHTML = `<div class="cd err">${esc(e.message)}</div>`; return; }
+  let j; try { j = await api(`/api/feed?tab=${tb}&win=${FS.win}&ks=${KS.s}`); } catch (e) { return feedFail(e, Feed); }
   liveDot(true); devCount(j.devNew);
   if (tab !== 'feed' || FS.tab !== tb || !$('#fl')) return;
-  if (j.off) { $('#fl').innerHTML = '<div class="cd center mu" style="padding:28px 16px">The Dev feed is switched off for now.</div>'; return; }
+  if (j.off) return emptyC('Dev feed is off', 'It comes back when the owner switches it on');
   for (const t of j.tokens) META.set(t.mint, { t: Date.now(), d: { sym: t.sym, name: t.name, img: t.img, mc: t.mc, liq: t.liq, ch1: t.ch1, ch5: t.pc && t.pc['5m'], ch24: t.pc && t.pc['24h'], age: t.created ? t.created * 1000 : null, url: t.url || null, pair: t.pair || null } });
-  if (!j.tokens.length) { $('#fl').innerHTML = `<div class="cd center mu" style="padding:28px 16px">${tb === 'mine' ? 'No buys from your wallets in this time. Add wallets in the Wallets tab.' : tb === 'dev' ? 'No launches or buys from tracked devs in this time. Try a longer time frame.' : `No ${tb === 'kol' ? 'KOL' : 'smart wallet'} buys in this time. Try a longer time frame.`}</div>`; return autoRefresh(Feed); }
+  if (!j.tokens.length) { const w = winLab(FS.win);
+    if (tb === 'mine') emptyC('No buys yet', `Your wallets made no buys in ${w}`, null, ['Add wallets', () => go('wallets'), 'b']);
+    else emptyC('Quiet right now', tb === 'dev' ? `No launches or buys from tracked devs in ${w}` : `No ${tb === 'kol' ? 'KOL' : 'smart'} buys in ${w}`, null, moreTime());
+    return autoRefresh(Feed); }
   const fake = j.locked ? Array.from({ length: Math.min(4, j.locked) }, (_, i) => `<div class="tk"><div class="av">??</div><div class="tm"><div class="t1">$LOCKED${i + 1}</div><div class="t2">2 KOL · 12 SOL in</div></div><div class="tr"><div class="t1">$420K</div></div></div>`).join('') : '';
   $('#fl').innerHTML = `<div class="tl">${j.tokens.map(t => hotRow({ ...t, showLm: true })).join('')}</div>` + (j.locked ? `<div class="lockwrap"><div class="cd blur" style="padding:2px 16px">${fake}</div><div class="unlock">${lockCard(j.locked, 'tokens')}</div></div>` : '');
   bindRows($('#fl'));
   autoRefresh(Feed);
 }
 async function SpikeFeed() {
-  let j; try { j = await api('/api/feed?tab=spikes'); } catch (e) { if (e.message !== 'down' && $('#fl')) $('#fl').innerHTML = `<div class="cd err">${esc(e.message)}</div>`; return; }
+  let j; try { j = await api('/api/feed?tab=spikes'); } catch (e) { return feedFail(e, Feed); }
+  liveDot(true);
   if (tab !== 'feed' || FS.tab !== 'spikes' || !$('#fl')) return;
   for (const t of j.tokens) META.set(t.mint, { t: Date.now(), d: { sym: t.sym, name: t.name, img: t.img, mc: t.mc, liq: t.liq, ch1: t.ch1, ch5: t.pc && t.pc['5m'], ch24: t.pc && t.pc['24h'], age: t.created ? t.created * 1000 : null, url: t.url || null, pair: t.pair || null } });
   const r = j.spk || { min: 15, buys: 3 };
   $('#fwin').innerHTML = `<span class="ch on">Last ${r.min} min</span>`;
   $('#fnote').innerHTML = `<span class="live"></span>${r.buys}+ buys in ${r.min} minutes${r.market ? ' · whole market too' : ''} · ${fmt(j.count)} token${j.count === 1 ? '' : 's'}`;
-  if (!j.tokens.length) { $('#fl').innerHTML = '<div class="cd center mu" style="padding:28px 16px">No spikes right now.</div>'; return autoRefresh(Feed); }
+  if (!j.tokens.length) { emptyC('No spikes right now', `Coins show here at ${r.buys}+ buys in ${r.min} minutes`); return autoRefresh(Feed); }
   const fake = j.locked ? Array.from({ length: Math.min(4, j.locked) }, (_, i) => `<div class="tk"><div class="av">??</div><div class="tm"><div class="t1">$LOCKED${i + 1}</div><div class="t2">3 KOL · 2 smart</div></div><div class="tr"><div class="t1">$420K</div></div></div>`).join('') : '';
   $('#fl').innerHTML = `<div class="tl">${j.tokens.map(hotRow).join('')}</div>` + (j.locked ? `<div class="lockwrap"><div class="cd blur" style="padding:2px 16px">${fake}</div><div class="unlock">${lockCard(j.locked, 'tokens')}</div></div>` : '');
   bindRows($('#fl'));
@@ -605,7 +609,7 @@ function hotSheet() {
     bg.querySelector('#hreset').onclick = () => { if (!activeCount(HD) && HD.sort === 'hot') return; actionSheet(`Turn off ${activeCount(HD) ? 'all ' + activeCount(HD) + ' filters' : 'the sort'} and go back to Hot?`, 'Reset filters', () => { HD = HF0(); HP = null; drawH(); }); };
     bg.querySelector('#hsort').onclick = () => { if (!isPro()) return proToast(); sortMenu(); };
     const go = () => { HF = HD; saveHF(); closeSheet(); Feed(); };
-    bg.querySelector('#hshow').onclick = go; bg.querySelector('#hdone').onclick = go;
+    bg.querySelector('#hshow').onclick = () => { if (bg.querySelector('#hshow').classList.contains('off')) return countH(); go(); }; bg.querySelector('#hdone').onclick = go;
     drawH();
   });
 }
@@ -722,14 +726,48 @@ function picker(k) {
   main();
 }
 function countH() {
-  const b = $('#hshow'); if (!b) return; clearTimeout(countH.t); b.textContent = 'Show tokens';
+  const b = $('#hshow'); if (!b) return; clearTimeout(countH.t); b.textContent = 'Counting…'; b.className = 'bt bp wide'; const run = (countH.run = (countH.run || 0) + 1);
   countH.t = setTimeout(async () => { const keep = HF; HF = HD; const q = hotQuery('&dry=1'); HF = keep;
-    try { const j = await api(q); if ($('#hshow')) $('#hshow').textContent = `Show ${fmt(j.count)} token${j.count === 1 ? '' : 's'}`; } catch (e) { } }, 450);
+    let j = null; try { j = await api(q); } catch (e) { }
+    const el = $('#hshow'); if (!el || run !== countH.run) return;
+    if (!j) { el.textContent = 'Offline · tap to retry'; el.classList.add('off'); }
+    else if (!j.count) { el.textContent = 'No matches'; el.classList.add('none'); }
+    else el.textContent = `Show ${fmt(j.count)} token${j.count === 1 ? '' : 's'}`; }, 450);
 }
 async function loadHotPrefs() { if (!me) return; try { const j = await api('/api/prefs'); if (j.prefs && j.prefs.hot) { HF = normB({ ...HF0(), ...j.prefs.hot }); if (!SORTS_OK(HF.sort)) HF.sort = 'hot'; HF.lpOff = (HF.lpOff || []).filter(x => typeof x === 'string'); localStorage.setItem(HFK, JSON.stringify(HF)); } } catch (e) { } }
 
 // ---------- Feed ----------
 const FS = { tab: 'hot', win: 3600 };
+const winLab = w => (HOT_WIN.find(x => x[0] === w) || [0, Math.round(w / 60) + 'm'])[1];
+// minimal empty screen: title, one line, optional white button, optional quiet link
+function emptyC(title, sub, cta, link) {
+  $('#fl').innerHTML = `<div class="emp"><div class="emp-t">${esc(title)}</div>${sub ? `<div class="emp-s">${esc(sub)}</div>` : ''}${cta ? `<button class="emp-c" id="empC">${esc(cta[0])}</button>` : ''}${link ? `<button class="emp-l ${link[2] || ''}" id="empL">${esc(link[0])}</button>` : ''}</div>`;
+  if (cta) $('#empC').onclick = () => { buzz(8); cta[1](); }; if (link) $('#empL').onclick = () => { buzz(5); link[1](); };
+}
+const moreTime = () => FS.win < 86400 ? ['View 24h', () => { FS.win = 86400; Feed(); }, 'b'] : null;
+// server can't be reached: keep the list that's on screen (Live pill turns grey "Offline"); nothing on screen yet → one quiet line + Try again
+function feedFail(e, fn) {
+  liveDot(false); if (e.message === 'down' || !$('#fl')) return;
+  if (!$('#fl .tl')) emptyC("Can't reach the server", 'Check your connection', null, ['Try again', () => fn(), 'b']);
+  autoRefresh(fn);
+}
+// Hot feed with nothing to show
+function hotEmpty(j) {
+  const h = j.hid, D = j.diag || {};
+  if (h && h.n) {
+    const k = h.k, R = RANGES[k], lab = (activeList().find(x => x[0] === k) || [])[1] || 'Your filters', N = n => `${fmt(n)} token${n === 1 ? '' : 's'}`;
+    const sub = h.miss && h.miss === h.n ? `${N(h.n)} have no ${R ? R[0].toLowerCase() : 'data for ' + lab.toLowerCase()} yet` : `${lab} hides ${N(h.n)}`;
+    let cta = ['Edit filters', () => hotSheet()];
+    if (h.sug && R && h.sug.n > 0) {
+      const sg = h.sug, set = () => { const r = { ...(HF[k] || {}) }; if (sg.side === 'min') r.min = sg.v; else r.max = sg.v; HF[k] = r.min == null && r.max == null ? null : r; saveHF(); toast(sg.v == null ? R[0] + ' filter off' : R[0] + ' updated'); Feed(); };
+      cta = [sg.v == null ? `Show ${fmt(sg.n)} without ${R[0].toLowerCase()} filter` : sg.side === 'min' ? `Show ${fmt(sg.n)} at ${fmtR(k, sg.v)}+` : `Show ${fmt(sg.n)} at ≤ ${fmtR(k, sg.v)}`, set];
+    }
+    return emptyC('No matches', sub, cta, ['Reset filters', () => actionSheet(`Turn off all ${activeCount(HF) || ''} filters?`.replace('  ', ' '), 'Reset filters', () => { const b = HF.b, srt = HF.sort; HF = HF0(); HF.b = b; HF.sort = srt; saveHF(); Feed(); })]);
+  }
+  if (j.waiting) return emptyC('Loading tokens', 'They show up in a few seconds');
+  if (!D.checked) return emptyC('Quiet right now', j.mode === 'all' ? 'No token list yet · try again in a minute' : `No KOL or smart buys in ${winLab(FS.win)}`, null, moreTime());
+  return emptyC('Quiet right now', 'No tokens pass the site rules right now', null, moreTime());
+}
 async function Feed(quiet) {
   const devOn = !!(SITE && SITE.dev ? SITE.dev.tab : true) || !!(me && me.isAdmin);
   const tabs = [['hot', 'Hot', 'flame'], ['kol', 'KOL', 'kcrown'], ['smart', 'Smart', 'brain'], ...(devOn ? [['dev', 'Dev', 'chef']] : []), ['spikes', 'Spikes', 'bolt']].concat(me ? [['mine', 'Mine', 'user']] : []);
@@ -738,7 +776,7 @@ async function Feed(quiet) {
     $('#app').innerHTML = header('Feed').replace('<h1>Feed</h1>', `<div style="display:flex;align-items:center;gap:10px"><h1>Feed</h1><span class="lvp" id="flive"><span></span>Live</span></div>`) +
       `<div class="ftabs" id="fseg">${tabs.map(([k, l, i]) => `<button class="${FS.tab === k ? 'on' : ''}" data-k="${k}">${ic(i, 15)}${l}${k === 'dev' ? `<b class="tcount" id="devn"${DEVN ? '' : ' hidden'}>${DEVN}</b>` : ''}</button>`).join('')}</div>
       <div class="chips" id="fwin"></div><div class="mu" id="fnote" style="margin:0 4px 8px"></div><div id="fl">${skel(6)}</div>`;
-    liveDot(LIVE_OK);
+    liveDot(LIVE_OK); $('#flive').onclick = () => { if (!LIVE_OK) { buzz(5); Feed(true); } };
     const on = $('#fseg .on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
     $('#fseg').querySelectorAll('button').forEach(b => b.onclick = () => { buzz(5); FS.tab = b.dataset.k; Feed(); });
     if (FS.tab === 'hot') return HotFeed(false).then(() => {});

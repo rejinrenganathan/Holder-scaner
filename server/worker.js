@@ -9,7 +9,7 @@
 // the plan price to the payment wallet with that key attached. The server finds the transfer by the key on Helius, checks recipient,
 // exact amount, confirmation and that the signature was never used before, then turns the plan on. A cron re-checks every 5 minutes.
 
-const API_V = 31;
+const API_V = 32;
 // Owner wallet(s) — always allowed into the dashboard. More owners can be added in Site control.
 const OWNER_WALLETS = 'CZQkA9JszBPP7x2LescrtZwh1LGoxZwnW68wLbdFPz93';
 // Sites allowed to call this API from a browser
@@ -858,18 +858,19 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
   if (needST.length || f.ads) later(stWork(env, tracked && !ALL ? mints.slice(0, 60) : needST, f.ads).catch(() => 0));
   const px = await solPrice();
   let waiting = 0;
-  const pass = [], D = { checked: toks.length, noLp: 0, lpOff: 0, unsafe: 0, rules: 0, filters: 0 }, newLp = {};
+  const pass = [], D = { checked: toks.length, noLp: 0, lpOff: 0, unsafe: 0, rules: 0, filters: 0 }, newLp = {}, HID = {}, MISS = {}, ONLY = {};
   for (const x of toks) {
     const m = metas[x.mint] || {}, v = view(x.mint, m, win);
     if (!v.lp) { if (!v.hasST) waiting++; D.noLp++; continue; }                     // safety (always on): launchpad coins only
     if (!v.lpKnown && !(v.lp in LPS.on)) newLp[v.lp] = x.mint;                        // new launchpad name → dashboard list (off)
     if (!LPS.on[v.lp]) { D.lpOff++; continue; }                                       // owner switched this launchpad off
     if (v.unsafe) { D.unsafe++; continue; }                                            // safety (always on): mint or freeze authority still set
-    if (!f.stage[v.stage === 'bond' ? 'bond' : 'mig'] && v.stage) continue;
-    if (!v.stage && !(f.stage.bond && f.stage.mig)) continue;
-    if (f.lpOff.includes(v.lp)) continue;
+    // user filters: every one is checked so the app can say which filter hides the most (and what value would bring coins back)
+    const fails = [], vals = {}, chk = (k, val) => { if (!f[k]) return; vals[k] = val; if (!inR(val, f[k])) fails.push(val == null ? k + '?' : k); };
+    if (v.stage ? !f.stage[v.stage === 'bond' ? 'bond' : 'mig'] : !(f.stage.bond && f.stage.mig)) fails.push('stage');
+    if (f.lpOff.includes(v.lp)) fails.push('lpOff');
     const ageS = v.created ? t - v.created : null;
-    if (!inR(ageS, f.age) || !inR(v.mc, f.mc) || !inR(v.liq, f.liq)) continue;
+    chk('age', ageS); chk('mc', v.mc); chk('liq', v.liq);
     let hot, buyersN, sol;
     // owner's Feed rules (only the ones switched on)
     const q1 = R(rh, 'qLiq'), q2 = R(rh, 'qHolders'), q3 = R(rh, 'qBundler'), q4 = R(rh, 'qTop10');
@@ -893,20 +894,24 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
       if (ALL) { const t5 = (m.tx || {}).m5, t1 = (m.tx || {}).h1; const r = t5 && t1 && t1.b ? t5.b / Math.max(1, t1.b / 12) : 0; hot = Math.max(own, t5 ? mktScore(t5.b, r) : 0); x.spike = r ? Math.round(r * 10) / 10 : null; }
       else hot = own;
     }
-    if (f.minb && !(buyersN != null && buyersN >= f.minb)) continue;
-    if (tOnly && x.market && (f.minsol || f.hold)) continue;   // wallet-only filters on: market coins have no wallet data → hidden
+    if (f.minb && !(buyersN != null && buyersN >= f.minb)) fails.push('minb');
+    if (tOnly && x.market && (f.minsol || f.hold)) fails.push(f.minsol ? 'minsol?' : 'hold?');   // wallet-only filters on: market coins have no wallet data → hidden
     if (!x.market) {
-      if (tOnly && f.minsol && !(sol >= f.minsol)) continue;
-      if (tOnly && f.hold && !(x.buyers && 100 * x.holding / x.buyers >= f.hold)) continue;
-      if (f.lastb && !(t - x.last <= f.lastb)) continue;
-    } else if (f.lastb) { const k = f.lastb <= 300 ? 'm5' : f.lastb <= 3600 ? 'h1' : f.lastb <= 21600 ? 'h6' : 'h24'; const tx = (m.tx || {})[k]; if (!(tx && tx.b > 0)) continue; }
-    if (f.pc) { const pv = v.pc[f.pc.tf]; if (pv == null) continue; if (f.pc.dir === 'up' ? !(pv > 0 && pv >= f.pc.min) : !(pv < 0 && -pv >= f.pc.min)) continue; }
-    if (!inR(v.bundlers, f.bun) || !inR(v.snipers, f.snp) || !inR(v.top10, f.top) || !inR(v.dev, f.dev)) continue;
-    if (!inR(v.buys, f.btx) || !inR(v.sells, f.stx) || !inR(v.vol, f.vol) || !inR(v.fees, f.fee) || !inR(v.ub, f.ubr) || !inR(v.bs, f.bsr) || !inR(v.holders, f.hld)) continue;
-    if (f.soc && f.soc.length && !f.soc.every(k => v.soc[k])) continue;
-    if (f.paid && !v.paid) continue;
-    if (f.boost && !v.boosted) continue;
-    if (f.ads && v.ads !== true) { if (v.ads === null) waiting++; continue; }
+      if (tOnly && f.minsol && !(sol >= f.minsol)) fails.push('minsol');
+      if (tOnly && f.hold && !(x.buyers && 100 * x.holding / x.buyers >= f.hold)) fails.push('hold');
+      if (f.lastb && !(t - x.last <= f.lastb)) fails.push('lastb');
+    } else if (f.lastb) { const k = f.lastb <= 300 ? 'm5' : f.lastb <= 3600 ? 'h1' : f.lastb <= 21600 ? 'h6' : 'h24'; const tx = (m.tx || {})[k]; if (!(tx && tx.b > 0)) fails.push('lastb'); }
+    if (f.pc) { const pv = v.pc[f.pc.tf]; if (pv == null) fails.push('pc?'); else if (f.pc.dir === 'up' ? !(pv > 0 && pv >= f.pc.min) : !(pv < 0 && -pv >= f.pc.min)) fails.push('pc'); }
+    chk('bun', v.bundlers); chk('snp', v.snipers); chk('top', v.top10); chk('dev', v.dev);
+    chk('btx', v.buys); chk('stx', v.sells); chk('vol', v.vol); chk('fee', v.fees); chk('ubr', v.ub); chk('bsr', v.bs); chk('hld', v.holders);
+    if (f.soc && f.soc.length && !f.soc.every(k => v.soc[k])) fails.push('soc');
+    if (f.paid && !v.paid) fails.push('paid');
+    if (f.boost && !v.boosted) fails.push('boost');
+    if (f.ads && v.ads !== true) { if (v.ads === null) waiting++; fails.push(v.ads === null ? 'ads?' : 'ads'); }
+    if (fails.length) { D.filters++;
+      for (const k0 of fails) { const k = k0.replace('?', ''); HID[k] = (HID[k] || 0) + 1; if (k0.endsWith('?')) MISS[k] = (MISS[k] || 0) + 1; }
+      if (fails.length === 1 && !fails[0].endsWith('?') && fails[0] in vals) (ONLY[fails[0]] = ONLY[fails[0]] || []).push(vals[fails[0]]);
+      continue; }
     const supply = v.price && v.mc ? v.mc / v.price : null;
     const entry = !x.market && supply && px.usd && x.firstPx ? Math.round(x.firstPx * px.usd * supply) : null;
     pass.push({ mint: x.mint, sym: v.sym, name: v.name, img: v.img, url: v.url, pair: v.pair, mc: v.mc, liq: v.liq, ch1: v.pc.h1, pc: v.pc, hot, market: !!x.market,
@@ -922,14 +927,28 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
   const key = ks ? { latest: z => z.last || 0, buyers: z => z.buyers || 0, sol: z => z.solIn || 0, mc: z => z.mc || 0, mig: z => z.devN ? (z.devMig || 0) / z.devN : -1 }[ks]
     : { hot: z => z.hot, new: z => z.created || 0, buyers: z => z.buyers || 0, sol: z => z.solIn ?? z.vol ?? 0, mc: z => z.mc || 0, vol: z => z.vol || 0, fees: z => z.fees || 0 }[f.sort] || (z => z.hot);
   pass.sort((a, b) => key(b) - key(a) || (b.last || 0) - (a.last || 0));
-  D.filters = Math.max(0, D.checked - D.noLp - D.lpOff - D.unsafe - D.rules - pass.length);
+  const hid = D.filters ? hidSummary(f, HID, MISS, ONLY, pass.length) : null;
   if (Object.keys(newLp).length) later((async () => { const s2 = await getSettings(env); let seen = {}; try { seen = JSON.parse(s2.lp_seen || '{}'); } catch (e) { }
     let added = 0; for (const [k, mint] of Object.entries(newLp)) if (!seen[k]) { seen[k] = { first: now(), example: mint }; added++; await logEvent(env, 'info', 'launchpads', `New launchpad seen: ${k} (token ${short4(mint)})`, 'More → Launchpads → switch it on if you want it'); }
     if (added) await setSetting(env, 'lp_seen', JSON.stringify(seen)); })().catch(() => { }));
   const count = pass.length, vis = full ? pass.slice(0, 60) : pass.slice(0, FREE);
   const plan = u ? (isOwner(u, s) ? 'owner' : planActive(u) ? u.plan : 'free') : 'guest';
   const devNew = DV.tab.on && follow ? ((await DB.prepare("SELECT COUNT(*) n FROM dev_launch l JOIN site_wallets sw ON sw.wallet = l.wallet AND sw.kind = 'dev' AND sw.hidden = 0 WHERE l.ts > ?").bind(t - 3600).first()) || {}).n || 0 : 0;
-  return json(req, { ok: true, devNew, tab: spikes ? 'spikes' : only || 'hot', ks, spk: spikes ? { min: Math.round(win / 60), buys: R(RU.spk, 'buys') || 1, market: !!RU.spk.market.on } : undefined, win, plan, mode: ALL ? 'all' : 'tracked', limit: full ? null : FREE, count, tokens: q.get('dry') ? [] : vis, locked: count - vis.length, waiting, filters: f, diag: D });
+  return json(req, { ok: true, devNew, tab: spikes ? 'spikes' : only || 'hot', ks, spk: spikes ? { min: Math.round(win / 60), buys: R(RU.spk, 'buys') || 1, market: !!RU.spk.market.on } : undefined, win, plan, mode: ALL ? 'all' : 'tracked', limit: full ? null : FREE, count, tokens: q.get('dry') ? [] : vis, locked: count - vis.length, waiting, filters: f, diag: D, hid });
+}
+// which filter hides the most coins, and one value for it that brings coins back (only coins that fail just that filter count, so the number is exact)
+const sig2 = (x, up) => { if (!(x > 0)) return 0; const p = Math.pow(10, Math.floor(Math.log10(x)) - 1); return Number(((up ? Math.ceil(x / p) : Math.floor(x / p)) * p).toPrecision(12)); };
+function hidSummary(f, HID, MISS, ONLY, passN) {
+  const by = Object.entries(HID).sort((a, b) => b[1] - a[1]); if (!by.length) return null;
+  const [k, n] = by[0], out = { k, n, miss: MISS[k] || 0, by: Object.fromEntries(by.slice(0, 8)), sug: null };
+  const r = f[k], L = ONLY[k] || [];
+  if (r && typeof r === 'object' && 'min' in r && L.length) {
+    const lo = r.min != null ? L.filter(x => x < r.min).sort((a, b) => b - a) : [], hi = r.max != null ? L.filter(x => x > r.max).sort((a, b) => a - b) : [];
+    if (lo.length >= hi.length && lo.length) { const v = sig2(lo[Math.floor((lo.length - 1) / 2)]); const c = v > 0 ? lo.filter(x => x >= v).length : lo.length;
+      out.sug = v > 0 && v < r.min ? { side: 'min', v, n: passN + c } : { side: 'min', v: null, n: passN + lo.length }; }
+    else if (hi.length) { const v = sig2(hi[Math.floor((hi.length - 1) / 2)], true); out.sug = { side: 'max', v, n: passN + hi.filter(x => x <= v).length }; }
+  }
+  return out;
 }
 
 // ---------- live trades: filters (dust, supply transfers, launches), per-wallet activity for the bot check ----------
