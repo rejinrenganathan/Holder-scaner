@@ -510,12 +510,12 @@ const SORT_B = [['events', 'Sort: most events'], ['toks', 'Sort: most tokens bou
 function sortOpts() { const e = $('#wso'); if (!e) return; const L = WS.kind === 'bot' ? SORT_B : SORT_W; if (!L.some(x => x[0] === WS.sort)) WS.sort = L[0][0];
   e.innerHTML = L.map(([k, l]) => `<option value="${k}">${l}</option>`).join(''); e.value = WS.sort; }
 // ---------- Bot tab: wallets flagged by the bot check (not watched, not in the feed) ----------
-const BWHY = { nonstop: ['Non-stop', 'er'], spam: ['Spam buys', 'wa'], tiny: ['Tiny trades', 'pu'], flip: ['Quick flips', 'ac'] };
+const BWHY = { flood: ['Flood', 'er'], nonstop: ['Non-stop', 'er'], spam: ['Spam buys', 'wa'], tiny: ['Tiny trades', 'pu'], flip: ['Quick flips', 'ac'] };
 const BOTR = [['perDay', 'Transactions a day', 'more than', 'tx', 300, 1], ['toks', 'Different tokens bought a day', 'more than', 'tokens', 100, 1], ['avg', 'Average trade size', 'under', 'SOL', 0.01, 1], ['flip', 'Buy and sell the same token within', '', 'seconds', 10, 0]];
 async function drawBots() {
   const s = WS.summary, sel = WS.sel, why = WS.why || '';
   let html = `<div id="bscan"></div><div class="bnote"><b>${fmt(s.bot || 0)} wallets flagged</b> — not watched and not in the feed${WS.share != null ? `<br><span class="mu">Bots made ${WS.share}% of all events in the last 24 h</span>` : ''}</div>
-   <div class="chips" id="bwhy">${[['', 'All flagged'], ['nonstop', 'Non-stop'], ['spam', 'Spam buys'], ['tiny', 'Tiny trades'], ['flip', 'Quick flips']].map(([k, l]) => `<span class="ch ${why === k ? 'on' : ''}" data-y="${k}">${l}</span>`).join('')}</div>
+   <div class="chips" id="bwhy">${[['', 'All flagged'], ['flood', 'Flood'], ['nonstop', 'Non-stop'], ['spam', 'Spam buys'], ['tiny', 'Tiny trades'], ['flip', 'Quick flips']].map(([k, l]) => `<span class="ch ${why === k ? 'on' : ''}" data-y="${k}">${l}</span>`).join('')}</div>
    <div class="row tap" id="brules" style="margin:4px -16px 0;padding:9px 16px"><div class="sq" style="background:#ff9f0a">${svg('rules')}</div><div class="rl"><div>Bot rules</div><div class="mu" id="brsum">Checked every 30 minutes</div></div><span class="chev">›</span></div>`;
   if (sel) html += `<div class="selbar"><input type="checkbox" class="ck" id="wsa" ${WS.rows.length && WS.rows.every(r => sel.has(r.wallet)) ? 'checked' : ''}><span style="flex:1">${sel.size} selected</span>
      <button class="bt" id="bkp" ${sel.size ? '' : 'disabled'}>Keep</button><button class="bt" id="bbk" ${sel.size ? '' : 'disabled'}>Move back</button><button class="bt bd" id="bdl" ${sel.size ? '' : 'disabled'}>Delete</button></div>`;
@@ -524,7 +524,7 @@ async function drawBots() {
     const ws = (r.bot_why || '').split(',').filter(Boolean);
     return `<div class="row ${sel ? '' : 'tap'}" data-bw="${r.wallet}" style="margin:0 -16px;padding:9px 16px">${sel ? `<input type="checkbox" class="ck" data-s="${r.wallet}" ${sel.has(r.wallet) ? 'checked' : ''}>` : ''}
      <div class="rl"><div>${esc(r.name || short(r.wallet))} <span class="mu">· was ${KN[r.kind] || 'Smart'}</span></div>
-      <div class="mu">${fmt(r.bot_n)} tx/day · ${fmt(r.bot_toks)} tokens · avg ${r.bot_avg ? SOLI(10) + (+r.bot_avg).toFixed(3) : '—'}</div>
+      <div class="mu">${ws.includes('flood') ? `${fmt(r.bot_n)} events in 1 hour (flood guard)` : `${fmt(r.bot_n)} tx/day · ${fmt(r.bot_toks)} tokens · avg ${r.bot_avg ? SOLI(10) + (+r.bot_avg).toFixed(3) : '—'}`}</div>
       <div class="bpl">${ws.map(w => `<span class="pl ${(BWHY[w] || ['', 'ne'])[1]}">${(BWHY[w] || [w])[0]}</span>`).join('')}<span class="mu3">flagged ${ago(r.bot_at)}</span></div></div>
      ${sel ? '' : `<button class="dots" data-bm="${r.wallet}" aria-label="More">${svg('dots')}</button>`}</div>`;
   }).join('');
@@ -1372,7 +1372,7 @@ function More() {
    <div class="sec">Account</div>
    <div class="cd" style="padding:2px 16px"><div class="row"><div class="sq" style="background:#5e5ce6;border-radius:50%">${esc((me.email || me.wallet || '?')[0].toUpperCase())}</div><div class="rl"><div>${esc(me.email || short(me.wallet))}</div><div class="mu">Owner</div></div></div>
     <div class="row tap" id="so" style="margin:0 -16px;padding:9px 16px;color:var(--er)"><div class="sq" style="background:#ff453a">${svg('out')}</div><span style="flex:1">Sign out</span></div></div>
-   <div class="mu3 center" style="margin-top:18px">Holder Scan owner · server v43</div>`;
+   <div class="mu3 center" style="margin-top:18px">Holder Scan owner · server v44</div>`;
   $('#so').onclick = signOut;
 }
 
@@ -1547,16 +1547,25 @@ async function Site() {
   loading('Site control');
   let s, hk; try { [s, hk] = await Promise.all([api('/api/owner/settings'), api('/api/owner/hook')]); s = s.settings; hk = hk.hook; } catch (e) { return e.message === 'signed out' || errBox('Site control', e); }
   const fresh = s.signedInAgo < 15 * 60, want = hk.siteWallets + hk.userWallets, behind = hk.on && hk.count < want;
+  const FL = hk.flood || { today: {} }, evT = FL.today.hook_in || 0, cutT = FL.today.flood_cut || 0, quiet = hk.on && hk.synced && (!hk.lastTrade || Date.now() / 1000 - hk.lastTrade > 1800) && Date.now() / 1000 - hk.synced > 600;
   $('#app').innerHTML = header('Site control') + `
-  <div class="cd"><div class="hd"><span class="ht">Live tracking</span><span class="pl ${!hk.on ? 'ne' : hk.err ? 'er' : behind ? 'wa' : 'ok'}">${!hk.on ? 'Off' : hk.err ? 'Problem' : behind ? 'Needs sync' : 'On'}</span></div>
+  <div class="cd"><div class="hd"><span class="ht">Live tracking</span><span class="pl ${hk.flOff ? 'er' : !hk.on ? 'ne' : hk.err ? 'er' : quiet ? 'wa' : behind ? 'wa' : 'ok'}">${hk.flOff ? 'Stopped' : !hk.on ? 'Off' : hk.err ? 'Problem' : quiet ? 'No trades' : behind ? 'Needs sync' : 'On'}</span></div>
+   ${hk.flOff ? `<div class="err" style="margin-bottom:8px">Daily limit reached (${fmt(FL.day)} events). Live tracking is off until 5:30 AM and turns back on by itself. Turn on now = no daily limit for the rest of today.</div>` : ''}
+   ${quiet ? `<div class="err" style="margin-bottom:8px;color:var(--wa)">No trades arriving for ${hk.lastTrade ? ago(hk.lastTrade) : 'a while'}. Open the Helius dashboard → Webhooks and check it says Active (Helius switches it off after failed deliveries).</div>` : ''}
    <div class="mu" style="margin-bottom:6px">Helius sends every trade of the tracked wallets to your server. This powers the public feed.</div>
    <div class="row"><span>Wallets tracked</span><span>${fmt(hk.count)} / ${fmt(want)}</span></div>
    <div class="row"><span>Trades in the last 24h</span><span>${fmt(hk.trades24h)}</span></div>
+   <div class="row"><span>Helius events today</span><span style="color:var(--${FL.dayOn && evT > FL.day * .8 ? 'er' : 'tx'})">${fmt(evT)}${FL.dayOn ? ' / ' + fmt(FL.day) : ''}</span></div>
    <div class="row"><span>Last trade received</span><span>${hk.lastTrade ? ago(hk.lastTrade) : '—'}</span></div>
    <div class="row"><span>Last synced</span><span>${hk.synced ? ago(hk.synced) : 'never'}</span></div>
    ${hk.err ? `<div class="err">${esc(hk.err)}</div>` : ''}
    <div class="g2 mt"><button class="bt ${hk.on ? '' : 'bp'}" id="hkSync">${hk.on ? 'Sync now' : 'Turn on'}</button>${hk.on ? '<button class="bt bd" id="hkOff">Turn off</button>' : '<span></span>'}</div>
    <div class="mu3 mt">Needs Workers Paid ($5/month): with thousands of wallets the free 100,000 requests a day run out.</div></div>
+  <div class="cd"><div class="hd"><span class="ht">Flood guard</span><span class="pl ${FL.on || FL.dayOn ? 'ok' : 'ne'}">${FL.on || FL.dayOn ? 'On' : 'Off'}</span></div>
+   <div class="mu" style="margin-bottom:4px">Each event Helius sends costs 1 credit, even if it's dropped here. Free plan: 1M a month ≈ 33,000 a day.</div>
+   <div class="row"><div class="rl"><div>Busy wallet → Bot list</div><div class="rxv ${FL.on ? '' : 'off'}" data-rv="fl_hr"><span class="mu">more than</span><input type="number" inputmode="numeric" min="5" value="${FL.hr}" data-ri="fl_hr"><span class="mu">events in 1 hour</span></div></div><button class="tg ${FL.on ? 'on' : ''}" data-rx="fl_on" data-rf="fl_hr"></button></div>
+   <div class="row"><div class="rl"><div>Daily limit</div><div class="rxv ${FL.dayOn ? '' : 'off'}" data-rv="fl_day"><input type="number" inputmode="numeric" min="1000" value="${FL.day}" data-ri="fl_day"><span class="mu">events a day, then live tracking stops till 5:30 AM</span></div></div><button class="tg ${FL.dayOn ? 'on' : ''}" data-rx="fl_day_on" data-rf="fl_day"></button></div>
+   <div class="row tap" id="flCut"><span>Moved to Bot list today</span><span>${fmt(cutT)} wallet${cutT === 1 ? '' : 's'} ›</span></div></div>
   <div class="cd"><div class="hd"><span class="ht">Webhook health · today</span><span class="pl ne" id="hkH">…</span></div>
    <div class="g3" id="hkS"><span class="spin"></span></div><div class="mu3 mt" id="hkT"></div></div>
   <div class="cd"><div class="hd"><span class="ht">What to receive</span></div>
@@ -1601,6 +1610,7 @@ async function Site() {
   document.querySelectorAll('[data-ri]').forEach(i => i.onchange = async () => { const v = +i.value; if (!(v >= 0)) return toast('Enter a number');
     try { await api('/api/owner/settings', { body: { changes: { [i.dataset.ri]: v } } }); toast('Saved'); } catch (e) { toast(e.message); } });
   $('#rxT').onclick = e => act(e.target, async () => { await api('/api/owner/settings', { body: { changes: { rx_types: s.rx_types === 'any' ? 'trade' : 'any' } } }); if (hk.on) await api('/api/owner/hook', { body: { action: 'sync' } }); toast('Event types updated'); Site(); });
+  const fc = $('#flCut'); if (fc) fc.onclick = () => { buzz(5); WS.kind = 'bot'; WS.why = 'flood'; WS.shown = 10; WS.sel = null; location.hash = 'wallets'; };
   $('#hkSync').onclick = e => act(e.target, async () => { const r = (await api('/api/owner/hook', { body: { action: 'sync' } })).result; toast(`Tracking ${fmt(r.count)} wallets`); Site(); });
   const hOff = $('#hkOff'); if (hOff) hOff.onclick = () => menu(null, [['Turn off live tracking', () => act(null, async () => { await api('/api/owner/hook', { body: { action: 'off' } }); toast('Live tracking off'); Site(); }), true]], 'The public feed stops getting new trades');
   document.querySelectorAll('.tg[data-k]').forEach(b => b.onclick = async () => { buzz(10);
