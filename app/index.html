@@ -186,6 +186,14 @@ a{color:var(--acc)}
 .lmv{display:flex;align-items:center;gap:6px;margin-top:9px;font-size:12.5px;color:var(--tx2);white-space:nowrap;overflow:hidden}.lmv b{color:#fff;font-weight:500;overflow:hidden;text-overflow:ellipsis}.lmv .wav{width:20px;height:20px;font-size:8px;margin:0;border-width:0}.lmv .wav .wmi{width:10px;height:10px;right:-3px;bottom:-3px}
 .ksr{display:flex;gap:6px;align-items:center;margin-bottom:12px}.ksr .chips{flex:1;margin:0}
 .puc{color:#bf5af2}
+.srb{width:36px;height:36px;border-radius:18px;border:0;background:var(--card);color:var(--tx);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+.srch{position:fixed;inset:0;background:#000;z-index:60;display:flex;flex-direction:column;padding:calc(10px + env(safe-area-inset-top)) 16px 0}
+.srh{display:flex;align-items:center;gap:12px}.srh .lkb{flex:none;padding:6px 0}.srf{flex:1;min-width:0;display:flex;align-items:center;gap:8px;background:#1c1c1e;border-radius:11px;padding:0 10px;color:var(--tx2)}
+.srf input{flex:1;background:none;border:0;color:#fff;font-size:17px;padding:10px 0;outline:none;min-width:0}.srf input:focus{outline:none!important;box-shadow:none!important;border:0!important}.srf button{background:#636366;border:0;color:#000;width:18px;height:18px;border-radius:9px;display:flex;align-items:center;justify-content:center;padding:0}
+.sres{flex:1;overflow-y:auto;margin:6px -16px 0;padding:0 16px calc(20px + env(safe-area-inset-bottom))}.srs{font-size:12px;color:var(--tx2);text-transform:uppercase;letter-spacing:.3px;margin:16px 4px 6px}
+.srr{display:flex;align-items:center;gap:12px;width:100%;background:none;border:0;border-bottom:.5px solid #1c1c1e;color:#fff;padding:10px 2px;text-align:left;cursor:pointer}.srr .tlg{width:40px;height:40px}
+.srt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.srt b{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.srt .mu{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srp{font-size:11px;font-weight:600;border-radius:7px;padding:1px 6px;margin-left:4px;vertical-align:1px}.srp.k{background:rgba(255,214,10,.16);color:#ffd60a}.srp.s{background:rgba(10,132,255,.16);color:#0a84ff}.srp.d{background:rgba(48,209,88,.16);color:#30d158}.srp.m{background:rgba(191,90,242,.16);color:#bf5af2}
 .chatc,.chatc .ic{color:#0a84ff!important}.nxend{text-align:center;color:var(--tx2);font-size:13px;padding:18px 0 8px;cursor:pointer}
 .nxf{display:flex;background:#2c2c2e;border-radius:12px}.nxf label{flex:1;padding:9px 13px;display:block}.nxf label+label{border-left:.5px solid #3a3a3c}.nxf small{display:block;font-size:11px;color:var(--tx2)}
 .nxf input{width:100%;background:none;border:0;color:#fff;font-size:18px;padding:2px 0;outline:none}.nxc .ch{cursor:pointer}
@@ -280,7 +288,8 @@ function copy(text, label) { (navigator.clipboard ? navigator.clipboard.writeTex
 function header(title, right) {
   $('#barT').textContent = title;
   const ann = (SITE && SITE.announce ? `<div class="ann">${esc(SITE.announce)}</div>` : '') + (typeof renewBanner === 'function' ? renewBanner() : '');
-  return `${ann}<div class="top"><h1>${esc(title)}</h1><div style="display:flex;gap:8px">${right || ''}</div></div>`;
+  const srch = ['Feed', 'Trades', 'Wallets'].includes(title) ? `<button class="srb" onclick="searchScreen()" aria-label="Search">${ic('search', 18)}</button>` : '';
+  return `${ann}<div class="top"><h1>${esc(title)}</h1><div style="display:flex;gap:8px;align-items:center">${right || ''}${srch}</div></div>`;
 }
 window.addEventListener('scroll', () => $('#bar').classList.toggle('show', scrollY > 50), { passive: true });
 const skel = n => Array.from({ length: n }, () => '<div class="sk" style="height:62px;margin-bottom:8px"></div>').join('');
@@ -418,6 +427,44 @@ let HMODE = 'hot';   // which filters the sheet is editing
 function saveNF() { try { localStorage.setItem(NFK, JSON.stringify({ mc: NF.mc, vol: NF.vol })); } catch (e) { } }
 const withF = (o, fn) => { const k = HF; HF = o; try { return fn(); } finally { HF = k; } };
 const newQuery = (extra = '', o = NF) => `/api/feed?tab=new&f=${encodeURIComponent(JSON.stringify({ mc: o.mc, vol: o.vol }))}${extra}`;
+// ---------- search (whole app): coins by name / symbol / address, wallets from the lists; a pasted address opens the right sheet ----------
+function searchScreen() {
+  buzz(5); closeSearch(); const o = document.createElement('div'); o.id = 'srch'; o.className = 'srch';
+  o.innerHTML = `<div class="srh"><div class="srf">${ic('search', 16)}<input id="sq" placeholder="Name, symbol or address" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><button id="sx" aria-label="Clear" hidden>${ic('x', 14)}</button></div><button class="lkb b" id="sc">Cancel</button></div><div id="sres" class="sres"><div class="mu center" style="padding:40px 20px">Search coins by name, symbol or contract address — or wallets by name, @handle or address.</div></div>`;
+  document.body.appendChild(o); document.body.style.overflow = 'hidden';
+  const inp = o.querySelector('#sq'), x = o.querySelector('#sx');
+  o.querySelector('#sc').onclick = closeSearch;
+  x.onclick = () => { inp.value = ''; x.hidden = true; inp.focus(); srDraw(null); };
+  inp.oninput = () => { x.hidden = !inp.value; clearTimeout(searchScreen.t); const v = inp.value.trim(); if (v.length < 2) return srDraw(null); $('#sres').innerHTML = `<div class="center" style="padding:30px"><span class="spin"></span></div>`; searchScreen.t = setTimeout(() => srRun(v), 500); };
+  setTimeout(() => inp.focus(), 60);
+}
+function closeSearch() { const o = $('#srch'); if (o) o.remove(); document.body.style.overflow = ''; }
+async function srRun(v) {
+  const run = (srRun.n = (srRun.n || 0) + 1);
+  let j = null; try { j = await api('/api/search?q=' + encodeURIComponent(v)); } catch (e) { if (run === srRun.n) $('#sres') && ($('#sres').innerHTML = `<div class="mu center" style="padding:30px">${esc(e.message)}</div>`); return; }
+  if (run !== srRun.n || !$('#sres')) return;
+  srDraw(j);
+}
+function srDraw(j) {
+  const el = $('#sres'); if (!el) return;
+  if (!j) { el.innerHTML = `<div class="mu center" style="padding:40px 20px">Search coins by name, symbol or contract address — or wallets by name, @handle or address.</div>`; return; }
+  const KN = { kol: ['KOL', 'k'], smart: ['Smart', 's'], dev: ['Dev', 'd'], mine: ['Yours', 'm'] };
+  const coin = c => `<button class="srr" data-c="${esc(c.mint)}">${tLogo(c)}<span class="srt"><b>${esc(c.name || c.sym || short(c.mint))}</b><span class="mu">${c.sym ? '$' + esc(c.sym) + ' · ' : ''}${c.mc != null ? 'MC ' + usd(c.mc) : 'MC —'}${c.created ? ' · ' + ago(c.created) : ''}</span></span>${ic('chev', 15)}</button>`;
+  const wal = w => `<button class="srr" data-w="${esc(w.w)}">${wAv({ w: w.w, kind: w.kind, name: w.name, x: w.x })}<span class="srt"><b>${esc(w.name || (w.x ? '@' + w.x : short(w.w)))} ${KN[w.kind] ? `<span class="srp ${KN[w.kind][1]}">${KN[w.kind][0]}</span>` : ''}</b><span class="mu">${w.x ? '@' + esc(w.x) + ' · ' : ''}${short(w.w)}</span></span>${ic('chev', 15)}</button>`;
+  let h = '';
+  if (j.kind === 'coin') h += `<div class="srs">Contract address · opens the coin</div>` + coin(j.coins[0]);
+  else if (j.kind === 'wallet') h += `<div class="srs">Wallet address · opens the wallet</div>` + wal(j.wallets.find(w => w.w === j.q) || { w: j.q });
+  if (!j.kind) {
+    if (j.coins.length) h += `<div class="srs">Coins</div>` + j.coins.map(coin).join('');
+    else if (j.stErr) h += `<div class="srs">Coins</div><div class="mu" style="padding:6px 4px 10px">Coin search is paused right now (Solana Tracker isn't answering).</div>`;
+    if (j.wallets.length) h += `<div class="srs">Wallets</div>` + j.wallets.map(wal).join('');
+    if (!h) h = `<div class="emp" style="padding:50px 18px"><div class="emp-t">No results</div><div class="emp-s">Nothing matches “${esc(j.q)}”. Try a symbol like PEPE or paste a contract address.</div></div>`;
+  }
+  el.innerHTML = h;
+  el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { buzz(5); const m = b.dataset.c; closeSearch(); tokenSheet(m); });
+  el.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { buzz(5); const w = b.dataset.w, row = j.wallets.find(x => x.w === w); closeSearch(); holderSheet(w, null, row ? { name: row.name, x: row.x } : null); });
+  if (j.kind) { const b = el.querySelector('[data-c],[data-w]'); if (b && $('#sq') && $('#sq').value.trim() === j.q) { /* one exact match: open it straight away */ b.click(); } }
+}
 // ---------- New tab (v36): whole market via the server's Solana Tracker search, newest → oldest, 20 a page ----------
 const NXK = 'sh_new2';
 const NX0 = () => ({ sort: 'new', stage: 'both', age: null, mc: null, vol: null, liq: null, hld: null, fee: null, lpOff: [], mkt: [], quote: [], curve: null, top: null, dev: null, snp: null, bun: null, ins: null,
@@ -654,6 +701,7 @@ const ICO = {
   shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>', x: '<path d="M4 4l16 16M20 4L4 20"/>', web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/>',
   tg: '<path d="M21 4L3 11l6 2 2 6 3-4 5 4z"/>', brain: '<path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 0V4.5A2.5 2.5 0 0 0 9 4zM15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 0"/>',
   kcrown: '<path d="M3 17l2-10 4.5 4L12 5l2.5 6L19 7l2 10z"/>', chev: '<path d="M9 5l7 7-7 7"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
   chat: '<path d="M4 12a8 7 0 1 1 3.5 5.8L4 19l1-3.4A6.8 6.8 0 0 1 4 12z"/>',
   spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/>',
   flame: '<path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-4 2.5-5 .3 1.6 1.2 2.6 2.2 3C11 8.5 11 5.5 12 3z"/>', bolt: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>', user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.5 4.4-7 8-7s7 2.5 8 7"/>',
@@ -1263,6 +1311,7 @@ async function Wallets() {
   $('#app').innerHTML = header('Wallets', `<button class="ib" id="wadd">${svg('plus')}</button>`) + `<div id="wv">${skel(4)}</div>`;
   $('#wadd').onclick = addSheet;
   let j; try { j = await api('/api/wallets'); } catch (e) { if (e.message !== 'down') $('#wv').innerHTML = `<div class="cd err">${esc(e.message)}</div>`; return; }
+  if (!$('#wv')) return;   // left the page while it loaded
   const unl = j.limit == null, full = !unl && j.used >= j.limit;
   $('#wv').innerHTML = `<div class="cd"><div class="hd"><span class="ht">${unl ? fmt(j.used) + ' wallet' + (j.used === 1 ? '' : 's') + ' · Unlimited' : fmt(j.used) + ' of ' + fmt(j.limit) + ' wallets'}</span>${j.plan === 'free' ? '<span class="pl ne">Free</span>' : '<span class="pl ok">' + esc(PLAN[j.plan] || j.plan) + '</span>'}</div>
      ${unl ? '' : `<div class="meter"><div style="width:${Math.min(100, j.used / j.limit * 100)}%;${full ? 'background:var(--wa)' : ''}"></div></div>`}

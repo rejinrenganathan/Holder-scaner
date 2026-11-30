@@ -9,7 +9,7 @@
 // the plan price to the payment wallet with that key attached. The server finds the transfer by the key on Helius, checks recipient,
 // exact amount, confirmation and that the signature was never used before, then turns the plan on. A cron re-checks every 5 minutes.
 
-const API_V = 36;
+const API_V = 37;
 // Owner wallet(s) — always allowed into the dashboard. More owners can be added in Site control.
 const OWNER_WALLETS = 'CZQkA9JszBPP7x2LescrtZwh1LGoxZwnW68wLbdFPz93';
 // Sites allowed to call this API from a browser
@@ -397,7 +397,7 @@ async function handle(req, env, ctx) {
   }
 
   // ---------- public app (Scan Holders) ----------
-  if (path === '/api/feed' || path === '/api/trades' || path === '/api/token' || path.startsWith('/api/token/') || path === '/api/holder' || path === '/api/track' || path === '/api/wallets' || path.startsWith('/api/wallets/') || path === '/api/prefs') {
+  if (path === '/api/feed' || path === '/api/search' || path === '/api/trades' || path === '/api/token' || path.startsWith('/api/token/') || path === '/api/holder' || path === '/api/track' || path === '/api/wallets' || path.startsWith('/api/wallets/') || path === '/api/prefs') {
     const s = await getSettings(env);
     const se = await sessionFromRequest(req, env), u = se ? se.user : null;
     const full = !!u && (planActive(u) || isOwner(u, s));
@@ -1073,6 +1073,40 @@ async function newFeed(req, env, s, u, full, later, q) {
   if (!stErr) { MEM.nf.set(ck, { t: Date.now(), j }); if (MEM.nf.size > 300) for (const k of [...MEM.nf.keys()].slice(0, 100)) MEM.nf.delete(k); }
   return json(req, j);
 }
+// ---------- app-wide search: coins (Solana Tracker, any age, biggest first) + wallets from the site lists / your list ----------
+async function searchApi(req, env, s, u, q) {
+  const raw = String(q.get('q') || '').trim().slice(0, 60), isAddr = isWallet(raw);
+  if (raw.length < 2) return json(req, { ok: true, q: raw, coins: [], wallets: [] });
+  const ck = 'sq:' + raw.toLowerCase() + ':' + (u ? u.id : 0); MEM.sq = MEM.sq || new Map(); const hit = MEM.sq.get(ck); if (hit && Date.now() - hit.t < 60000) return json(req, hit.j);
+  // wallets: name / @handle / address, from the main KOL · Smart · Dev lists and (signed in) your own list
+  const like = '%' + raw.replace(/^@/, '').replace(/[%_]/g, '') + '%';
+  const site = ((await env.DB.prepare("SELECT wallet, name, handle, kind FROM site_wallets WHERE hidden = 0 AND (wallet = ? OR name LIKE ? OR handle LIKE ?) ORDER BY CASE WHEN wallet = ? THEN 0 WHEN kind = 'kol' THEN 1 ELSE 2 END, name LIMIT 8").bind(raw, like, like, raw).all()).results || [])
+    .map(r => ({ w: r.wallet, name: r.name, x: r.handle, kind: r.kind }));
+  const mine = u ? ((await env.DB.prepare('SELECT wallet, name, handle FROM user_wallets WHERE user_id = ? AND (wallet = ? OR name LIKE ? OR handle LIKE ?) LIMIT 5').bind(u.id, raw, like, like).all()).results || [])
+    .filter(r => !site.some(x => x.w === r.wallet)).map(r => ({ w: r.wallet, name: r.name, x: r.handle, kind: 'mine' })) : [];
+  const wallets = [...site, ...mine].slice(0, 8);
+  // coins: Solana Tracker search (name, symbol or contract address)
+  let coins = [], stErr = null; const key = await getKey(env, 'stracker');
+  if (key) {
+    try { const j = await stSearch(env, key, { query: raw, sortBy: 'marketCapUsd', sortOrder: 'desc', limit: 10 });
+      const seen = new Set();
+      for (const r of (j && j.data) || []) { if (!r || !r.mint || seen.has(r.mint)) continue; seen.add(r.mint);
+        coins.push({ mint: r.mint, sym: r.symbol || '', name: r.name || '', img: r.image || null, mc: r.marketCapUsd ?? null, created: nfSec((r.tokenDetails && r.tokenDetails.time) || r.createdAt), stage: r.status === 'graduated' ? 'mig' : 'bond', lp: nfLp(r) }); }
+      const w = raw.toLowerCase().replace(/^\$/, '');   // promoted rows that don't match what was typed are dropped
+      coins = coins.filter(c => c.mint === raw || (c.name || '').toLowerCase().includes(w) || (c.sym || '').toLowerCase().includes(w)).sort((a, b) => (b.mc || 0) - (a.mc || 0)).slice(0, 8);
+    } catch (e) { stErr = String(e.message || e).slice(0, 120); }
+  } else stErr = 'No Solana Tracker key';
+  // a pasted address: is it a coin or a wallet? (a coin if a coin with that exact address exists — Solana Tracker, else DexScreener)
+  let kind = null;
+  if (isAddr) {
+    if (coins.some(c => c.mint === raw)) kind = 'coin';
+    else { try { const metas = await metaGet(env, [raw]); await dexRefresh(env, [raw], metas, new Set()); const v = view(raw, metas[raw] || {}, 3600); if (v.sym || v.mc) { kind = 'coin'; coins.unshift({ mint: raw, sym: v.sym || '', name: v.name || '', img: v.img || null, mc: v.mc ?? null, created: v.created || null, stage: v.stage, lp: v.lp }); } } catch (e) { } }
+    if (!kind) kind = 'wallet';
+  }
+  const out = { ok: true, q: raw, kind, coins, wallets, stErr };
+  if (!stErr) MEM.sq.set(ck, { t: Date.now(), j: out }); if (MEM.sq.size > 500) for (const k of [...MEM.sq.keys()].slice(0, 200)) MEM.sq.delete(k);
+  return json(req, out);
+}
 // which filter hides the most coins, and one value for it that brings coins back (only coins that fail just that filter count, so the number is exact)
 const sig2 = (x, up) => { if (!(x > 0)) return 0; const p = Math.pow(10, Math.floor(Math.log10(x)) - 1); return Number(((up ? Math.ceil(x / p) : Math.floor(x / p)) * p).toPrecision(12)); };
 function hidSummary(f, HID, MISS, ONLY, passN) {
@@ -1316,6 +1350,7 @@ async function publicApi(req, env, path, s, u, full, later) {
 
   if (path === '/api/feed' && q.get('tab') === 'dev' && !rulesOf(s).dev.tab.on && !(u && isOwner(u, s))) return json(req, { ok: true, tab: 'dev', off: true, tokens: [], locked: 0 });
   if (path === '/api/feed' && q.get('tab') === 'new') return newFeed(req, env, s, u, full, later, q);
+  if (path === '/api/search' && req.method === 'GET') return searchApi(req, env, s, u, q);
   if (path === '/api/feed' && ['new', 'hot', 'spikes', 'kol', 'smart', 'mine', 'dev'].includes(q.get('tab')) && (q.get('tab') !== 'mine' || u)) return hotFeed(req, env, s, u, full, later, q, q.get('tab') === 'spikes');
   if (path === '/api/feed') {
     const tab = ['hot', 'kol', 'smart', 'spikes', 'mine'].includes(q.get('tab')) ? q.get('tab') : 'hot';
