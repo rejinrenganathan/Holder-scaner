@@ -193,7 +193,9 @@ a{color:var(--acc)}
 .sres{flex:1;overflow-y:auto;margin:6px -16px 0;padding:0 16px calc(20px + env(safe-area-inset-bottom))}.srs{font-size:12px;color:var(--tx2);text-transform:uppercase;letter-spacing:.3px;margin:16px 4px 6px}
 .srr{display:flex;align-items:center;gap:12px;width:100%;background:none;border:0;border-bottom:.5px solid #1c1c1e;color:#fff;padding:10px 2px;text-align:left;cursor:pointer}.srr .tlg{width:40px;height:40px}
 .srt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.srt b{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.srt .mu{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.srp{font-size:11px;font-weight:600;border-radius:7px;padding:1px 6px;margin-left:4px;vertical-align:1px}.srp.k{background:rgba(255,214,10,.16);color:#ffd60a}.srp.s{background:rgba(10,132,255,.16);color:#0a84ff}.srp.d{background:rgba(48,209,88,.16);color:#30d158}.srp.m{background:rgba(191,90,242,.16);color:#bf5af2}
+.srp{font-size:11px;font-weight:600;border-radius:7px;padding:1px 6px;margin-left:4px;vertical-align:1px}.srv{text-align:right;display:flex;flex-direction:column;gap:2px;flex:none}.srv b{font-size:15px;font-weight:600}.srv .mu{font-size:12px}
+.srp.mg{background:rgba(255,214,10,.16);color:#ffd60a}.srp.bd{background:rgba(48,209,88,.16);color:#30d158}.srch2{margin:12px 0 8px}.srch2 .ch{cursor:pointer}
+.srp.k{background:rgba(255,214,10,.16);color:#ffd60a}.srp.s{background:rgba(10,132,255,.16);color:#0a84ff}.srp.d{background:rgba(48,209,88,.16);color:#30d158}.srp.m{background:rgba(191,90,242,.16);color:#bf5af2}
 .chatc,.chatc .ic{color:#0a84ff!important}.nxend{text-align:center;color:var(--tx2);font-size:13px;padding:18px 0 8px;cursor:pointer}
 .nxf{display:flex;background:#2c2c2e;border-radius:12px}.nxf label{flex:1;padding:9px 13px;display:block}.nxf label+label{border-left:.5px solid #3a3a3c}.nxf small{display:block;font-size:11px;color:var(--tx2)}
 .nxf input{width:100%;background:none;border:0;color:#fff;font-size:18px;padding:2px 0;outline:none}.nxc .ch{cursor:pointer}
@@ -438,29 +440,42 @@ function searchScreen() {
   inp.oninput = () => { x.hidden = !inp.value; clearTimeout(searchScreen.t); const v = inp.value.trim(); if (v.length < 2) return srDraw(null); $('#sres').innerHTML = `<div class="center" style="padding:30px"><span class="spin"></span></div>`; searchScreen.t = setTimeout(() => srRun(v), 500); };
   setTimeout(() => inp.focus(), 60);
 }
+let SR = (() => { try { return { sort: 'mc', stage: 'all', ...JSON.parse(localStorage.getItem('sh_srch') || '{}') }; } catch (e) { return { sort: 'mc', stage: 'all' }; } })();
 function closeSearch() { const o = $('#srch'); if (o) o.remove(); document.body.style.overflow = ''; }
-async function srRun(v) {
+async function srRun(v, page) {
   const run = (srRun.n = (srRun.n || 0) + 1);
-  let j = null; try { j = await api('/api/search?q=' + encodeURIComponent(v)); } catch (e) { if (run === srRun.n) $('#sres') && ($('#sres').innerHTML = `<div class="mu center" style="padding:30px">${esc(e.message)}</div>`); return; }
+  let j = null; try { j = await api(`/api/search?q=${encodeURIComponent(v)}&sort=${SR.sort}&stage=${SR.stage}&page=${page || 1}`); } catch (e) { if (run === srRun.n) $('#sres') && ($('#sres').innerHTML = `<div class="mu center" style="padding:30px">${esc(e.message)}</div>`); return; }
   if (run !== srRun.n || !$('#sres')) return;
+  if (page > 1 && srDraw.j && srDraw.j.q === j.q) { const seen = new Set(srDraw.j.coins.map(c => c.mint)); j.coins = [...srDraw.j.coins, ...j.coins.filter(c => !seen.has(c.mint))]; j.wallets = srDraw.j.wallets; }
   srDraw(j);
 }
 function srDraw(j) {
-  const el = $('#sres'); if (!el) return;
+  const el = $('#sres'); if (!el) return; srDraw.j = j;
   if (!j) { el.innerHTML = `<div class="mu center" style="padding:40px 20px">Search coins by name, symbol or contract address — or wallets by name, @handle or address.</div>`; return; }
   const KN = { kol: ['KOL', 'k'], smart: ['Smart', 's'], dev: ['Dev', 'd'], mine: ['Yours', 'm'] };
-  const coin = c => `<button class="srr" data-c="${esc(c.mint)}">${tLogo(c)}<span class="srt"><b>${esc(c.name || c.sym || short(c.mint))}</b><span class="mu">${c.sym ? '$' + esc(c.sym) + ' · ' : ''}${c.mc != null ? 'MC ' + usd(c.mc) : 'MC —'}${c.created ? ' · ' + ago(c.created) : ''}</span></span>${ic('chev', 15)}</button>`;
+  const stg = c => c.stage === 'mig' ? '<span class="srp mg">Migrated</span>' : c.stage === 'bond' ? `<span class="srp bd">Bonding${c.curve != null ? ' ' + Math.round(c.curve) + '%' : ''}</span>` : '';
+  const coin = c => `<button class="srr" data-c="${esc(c.mint)}">${tLogo(c)}<span class="srt"><b>${esc(c.name || c.sym || short(c.mint))} ${stg(c)}</b><span class="mu">${c.sym ? '$' + esc(c.sym) : ''}${c.created ? (c.sym ? ' · ' : '') + ago(c.created) + ' old' : ''}</span></span>
+    <span class="srv"><b>${c.mc != null ? usd(c.mc) : '—'}</b><span class="mu">V 24h ${c.vol != null ? usd(c.vol) : '—'}</span></span></button>`;
+  const ctl = !j.kind ? `<div class="chips srch2">${[['mc', 'Market cap'], ['vol', 'Volume'], ['new', 'Newest'], ['old', 'Oldest']].map(([k, l]) => `<span class="ch ${SR.sort === k ? 'on' : ''}" data-ss="${k}">${l}</span>`).join('')}</div>
+    <div class="iseg" style="margin:0 0 4px">${[['all', 'All'], ['mig', 'Migrated'], ['bond', 'Bonding']].map(([k, l]) => `<button class="${SR.stage === k ? 'on' : ''}" data-st="${k}">${l}</button>`).join('')}</div>` : '';
   const wal = w => `<button class="srr" data-w="${esc(w.w)}">${wAv({ w: w.w, kind: w.kind, name: w.name, x: w.x })}<span class="srt"><b>${esc(w.name || (w.x ? '@' + w.x : short(w.w)))} ${KN[w.kind] ? `<span class="srp ${KN[w.kind][1]}">${KN[w.kind][0]}</span>` : ''}</b><span class="mu">${w.x ? '@' + esc(w.x) + ' · ' : ''}${short(w.w)}</span></span>${ic('chev', 15)}</button>`;
   let h = '';
   if (j.kind === 'coin') h += `<div class="srs">Contract address · opens the coin</div>` + coin(j.coins[0]);
   else if (j.kind === 'wallet') h += `<div class="srs">Wallet address · opens the wallet</div>` + wal(j.wallets.find(w => w.w === j.q) || { w: j.q });
   if (!j.kind) {
-    if (j.coins.length) h += `<div class="srs">Coins</div>` + j.coins.map(coin).join('');
+    h += ctl;
+    if (j.coins.length) h += `<div class="srs">Coins · ${j.coins.length}${j.more ? '+' : ''}</div>` + j.coins.map(coin).join('') + (j.more ? `<button class="lkb b" id="srmore" style="display:block;margin:12px auto">Show more coins</button>` : '');
+    else if (!j.stErr && (SR.sort !== 'mc' || SR.stage !== 'all')) h += `<div class="srs">Coins</div><div class="mu" style="padding:6px 4px 10px">No ${SR.stage === 'mig' ? 'migrated' : SR.stage === 'bond' ? 'bonding' : ''} coins match “${esc(j.q)}”.</div>`;
     else if (j.stErr) h += `<div class="srs">Coins</div><div class="mu" style="padding:6px 4px 10px">Coin search is paused right now (Solana Tracker isn't answering).</div>`;
     if (j.wallets.length) h += `<div class="srs">Wallets</div>` + j.wallets.map(wal).join('');
+    if (h === ctl) h = ctl + `<div class="emp" style="padding:50px 18px">`.replace('<div class="emp"', '<div class="emp" data-x="1"') + `<div class="emp-t">No results</div><div class="emp-s">Nothing matches “${esc(j.q)}”. Try a symbol like PEPE or paste a contract address.</div></div>`;
     if (!h) h = `<div class="emp" style="padding:50px 18px"><div class="emp-t">No results</div><div class="emp-s">Nothing matches “${esc(j.q)}”. Try a symbol like PEPE or paste a contract address.</div></div>`;
   }
   el.innerHTML = h;
+  const again = () => { localStorage.setItem('sh_srch', JSON.stringify(SR)); el.querySelectorAll('.srr,.srs,#srmore').forEach(x => x.style.opacity = '.4'); srRun(j.q); };
+  el.querySelectorAll('[data-ss]').forEach(c => c.onclick = () => { if (SR.sort === c.dataset.ss) return; buzz(5); SR.sort = c.dataset.ss; again(); });
+  el.querySelectorAll('[data-st]').forEach(c => c.onclick = () => { if (SR.stage === c.dataset.st) return; buzz(5); SR.stage = c.dataset.st; again(); });
+  const mo = el.querySelector('#srmore'); if (mo) mo.onclick = () => { mo.innerHTML = '<span class="spin"></span>'; srRun(j.q, (j.page || 1) + 1); };
   el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { buzz(5); const m = b.dataset.c; closeSearch(); tokenSheet(m); });
   el.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { buzz(5); const w = b.dataset.w, row = j.wallets.find(x => x.w === w); closeSearch(); holderSheet(w, null, row ? { name: row.name, x: row.x } : null); });
   if (j.kind) { const b = el.querySelector('[data-c],[data-w]'); if (b && $('#sq') && $('#sq').value.trim() === j.q) { /* one exact match: open it straight away */ b.click(); } }

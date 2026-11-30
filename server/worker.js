@@ -9,7 +9,7 @@
 // the plan price to the payment wallet with that key attached. The server finds the transfer by the key on Helius, checks recipient,
 // exact amount, confirmation and that the signature was never used before, then turns the plan on. A cron re-checks every 5 minutes.
 
-const API_V = 37;
+const API_V = 38;
 // Owner wallet(s) — always allowed into the dashboard. More owners can be added in Site control.
 const OWNER_WALLETS = 'CZQkA9JszBPP7x2LescrtZwh1LGoxZwnW68wLbdFPz93';
 // Sites allowed to call this API from a browser
@@ -1076,8 +1076,9 @@ async function newFeed(req, env, s, u, full, later, q) {
 // ---------- app-wide search: coins (Solana Tracker, any age, biggest first) + wallets from the site lists / your list ----------
 async function searchApi(req, env, s, u, q) {
   const raw = String(q.get('q') || '').trim().slice(0, 60), isAddr = isWallet(raw);
+  const sort = ['mc', 'vol', 'new', 'old'].includes(q.get('sort')) ? q.get('sort') : 'mc', stage = ['mig', 'bond'].includes(q.get('stage')) ? q.get('stage') : 'all', page = Math.max(1, Math.min(20, +q.get('page') || 1));
   if (raw.length < 2) return json(req, { ok: true, q: raw, coins: [], wallets: [] });
-  const ck = 'sq:' + raw.toLowerCase() + ':' + (u ? u.id : 0); MEM.sq = MEM.sq || new Map(); const hit = MEM.sq.get(ck); if (hit && Date.now() - hit.t < 60000) return json(req, hit.j);
+  const ck = 'sq:' + raw.toLowerCase() + ':' + (u ? u.id : 0) + ':' + sort + ':' + stage + ':' + page; MEM.sq = MEM.sq || new Map(); const hit = MEM.sq.get(ck); if (hit && Date.now() - hit.t < 60000) return json(req, hit.j);
   // wallets: name / @handle / address, from the main KOL · Smart · Dev lists and (signed in) your own list
   const like = '%' + raw.replace(/^@/, '').replace(/[%_]/g, '') + '%';
   const site = ((await env.DB.prepare("SELECT wallet, name, handle, kind FROM site_wallets WHERE hidden = 0 AND (wallet = ? OR name LIKE ? OR handle LIKE ?) ORDER BY CASE WHEN wallet = ? THEN 0 WHEN kind = 'kol' THEN 1 ELSE 2 END, name LIMIT 8").bind(raw, like, like, raw).all()).results || [])
@@ -1086,14 +1087,18 @@ async function searchApi(req, env, s, u, q) {
     .filter(r => !site.some(x => x.w === r.wallet)).map(r => ({ w: r.wallet, name: r.name, x: r.handle, kind: 'mine' })) : [];
   const wallets = [...site, ...mine].slice(0, 8);
   // coins: Solana Tracker search (name, symbol or contract address)
-  let coins = [], stErr = null; const key = await getKey(env, 'stracker');
+  let coins = [], stErr = null, more = false; const key = await getKey(env, 'stracker');
   if (key) {
-    try { const j = await stSearch(env, key, { query: raw, sortBy: 'marketCapUsd', sortOrder: 'desc', limit: 10 });
-      const seen = new Set();
+    try { const P = { query: raw, sortBy: { mc: 'marketCapUsd', vol: 'volume_24h', new: 'createdAt', old: 'createdAt' }[sort], sortOrder: sort === 'old' ? 'asc' : 'desc', limit: stage === 'bond' ? 30 : 10, page };
+      if (stage === 'mig') P.status = 'graduated';
+      const j = await stSearch(env, key, P), seen = new Set(); more = !!(j && j.hasMore);
       for (const r of (j && j.data) || []) { if (!r || !r.mint || seen.has(r.mint)) continue; seen.add(r.mint);
-        coins.push({ mint: r.mint, sym: r.symbol || '', name: r.name || '', img: r.image || null, mc: r.marketCapUsd ?? null, created: nfSec((r.tokenDetails && r.tokenDetails.time) || r.createdAt), stage: r.status === 'graduated' ? 'mig' : 'bond', lp: nfLp(r) }); }
+        coins.push({ mint: r.mint, sym: r.symbol || '', name: r.name || '', img: r.image || null, mc: r.marketCapUsd ?? null, vol: r.volume_24h ?? null, created: nfSec((r.tokenDetails && r.tokenDetails.time) || r.createdAt),
+          stage: r.status === 'graduated' ? 'mig' : 'bond', curve: r.status === 'graduated' ? null : (r.launchpad && r.launchpad.curvePercentage) ?? r.curvePercentage ?? null, lp: nfLp(r) }); }
       const w = raw.toLowerCase().replace(/^\$/, '');   // promoted rows that don't match what was typed are dropped
-      coins = coins.filter(c => c.mint === raw || (c.name || '').toLowerCase().includes(w) || (c.sym || '').toLowerCase().includes(w)).sort((a, b) => (b.mc || 0) - (a.mc || 0)).slice(0, 8);
+      const key2 = { mc: c => c.mc || 0, vol: c => c.vol || 0, new: c => c.created || 0, old: c => -(c.created || 1e12) }[sort];
+      coins = coins.filter(c => c.mint === raw || (c.name || '').toLowerCase().includes(w) || (c.sym || '').toLowerCase().includes(w))
+        .filter(c => stage === 'all' || c.stage === stage).sort((a, b) => key2(b) - key2(a)).slice(0, 10);
     } catch (e) { stErr = String(e.message || e).slice(0, 120); }
   } else stErr = 'No Solana Tracker key';
   // a pasted address: is it a coin or a wallet? (a coin if a coin with that exact address exists — Solana Tracker, else DexScreener)
@@ -1103,7 +1108,7 @@ async function searchApi(req, env, s, u, q) {
     else { try { const metas = await metaGet(env, [raw]); await dexRefresh(env, [raw], metas, new Set()); const v = view(raw, metas[raw] || {}, 3600); if (v.sym || v.mc) { kind = 'coin'; coins.unshift({ mint: raw, sym: v.sym || '', name: v.name || '', img: v.img || null, mc: v.mc ?? null, created: v.created || null, stage: v.stage, lp: v.lp }); } } catch (e) { } }
     if (!kind) kind = 'wallet';
   }
-  const out = { ok: true, q: raw, kind, coins, wallets, stErr };
+  const out = { ok: true, q: raw, kind, coins, wallets: page > 1 ? [] : wallets, stErr, sort, stage, page, more };
   if (!stErr) MEM.sq.set(ck, { t: Date.now(), j: out }); if (MEM.sq.size > 500) for (const k of [...MEM.sq.keys()].slice(0, 200)) MEM.sq.delete(k);
   return json(req, out);
 }
