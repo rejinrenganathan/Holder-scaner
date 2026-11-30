@@ -9,7 +9,7 @@
 // the plan price to the payment wallet with that key attached. The server finds the transfer by the key on Helius, checks recipient,
 // exact amount, confirmation and that the signature was never used before, then turns the plan on. A cron re-checks every 5 minutes.
 
-const API_V = 30;
+const API_V = 31;
 // Owner wallet(s) — always allowed into the dashboard. More owners can be added in Site control.
 const OWNER_WALLETS = 'CZQkA9JszBPP7x2LescrtZwh1LGoxZwnW68wLbdFPz93';
 // Sites allowed to call this API from a browser
@@ -30,7 +30,8 @@ const PLANS = { m1: { name: '1 month', days: 30 }, m3: { name: '3 months', days:
 const DEFAULTS = {
   site_live: '1', signups: '1', payments: '0', founder: '1', alerts: '1', announce: '',
   prices: JSON.stringify({ m1: 2, m3: 5, m6: 9, m12: 15, lifetime: 30 }), founder_max: '100',
-  free_tokens: '4', free_wallets: '5', paid_wallets: '0', devrules: '',   // paid_wallets 0 = unlimited
+  free_tokens: '4', free_wallets: '5', paid_wallets: '0', devrules: '', botrules: '',
+  rx_swaps: '1', rx_creates: '1', rx_xfers: '1', rx_min_sol: '0.05', rx_supply: '1', rx_supply_on: '1', rx_min_on: '1', rx_types: 'trade', bot_watch: '0', bot_del_days: '7',   // paid_wallets 0 = unlimited
   pay_wallet: OWNER_WALLETS.split(',')[0], owner_wallets: OWNER_WALLETS, owner_emails: '', google_client_id: '',
   hook_id: '', hook_secret: '', hook_url: '', hook_count: '0', hook_synced: '0', hook_err: '', hook_dirty: '0', lps: '{}', lp_seen: '{}', rules: '{}'
 };
@@ -121,13 +122,17 @@ async function init(env) {
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS api_cache(k TEXT PRIMARY KEY, j TEXT NOT NULL, t INTEGER NOT NULL)`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS dev_launch(mint TEXT PRIMARY KEY, wallet TEXT NOT NULL, ts INTEGER NOT NULL, sig TEXT NOT NULL)`),
     env.DB.prepare(`CREATE INDEX IF NOT EXISTS dev_launch_ts ON dev_launch(ts)`),
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS wallet_funder(wallet TEXT PRIMARY KEY, funder TEXT NOT NULL, sol REAL, ts INTEGER, t INTEGER NOT NULL)`)
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS wallet_funder(wallet TEXT PRIMARY KEY, funder TEXT NOT NULL, sol REAL, ts INTEGER, t INTEGER NOT NULL)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS wallet_act(wallet TEXT NOT NULL, hr INTEGER NOT NULL, n INTEGER NOT NULL DEFAULT 0, tr INTEGER NOT NULL DEFAULT 0, tiny INTEGER NOT NULL DEFAULT 0, sol REAL NOT NULL DEFAULT 0, toks INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(wallet, hr))`),
+    env.DB.prepare(`CREATE INDEX IF NOT EXISTS wallet_act_hr ON wallet_act(hr)`)
   ]);
   // columns added after build 1
   for (const sql of ['ALTER TABLE users ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0', "ALTER TABLE users ADD COLUMN via TEXT NOT NULL DEFAULT ''", 'ALTER TABLE users ADD COLUMN follow INTEGER NOT NULL DEFAULT 1']) {
     try { await env.DB.prepare(sql).run(); } catch (e) { /* already there */ }
   }
-  for (const sql of ['ALTER TABLE payments ADD COLUMN usd REAL NOT NULL DEFAULT 0', 'ALTER TABLE trades ADD COLUMN amt REAL NOT NULL DEFAULT 0', "ALTER TABLE users ADD COLUMN prefs TEXT NOT NULL DEFAULT ''"]) {
+  for (const sql of ['ALTER TABLE payments ADD COLUMN usd REAL NOT NULL DEFAULT 0', 'ALTER TABLE trades ADD COLUMN amt REAL NOT NULL DEFAULT 0', "ALTER TABLE users ADD COLUMN prefs TEXT NOT NULL DEFAULT ''",
+    'ALTER TABLE trades ADD COLUMN pct REAL NOT NULL DEFAULT 0', "ALTER TABLE site_wallets ADD COLUMN bot_why TEXT NOT NULL DEFAULT ''", 'ALTER TABLE site_wallets ADD COLUMN bot_at INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE site_wallets ADD COLUMN keep INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE site_wallets ADD COLUMN bot_n INTEGER NOT NULL DEFAULT 0', 'ALTER TABLE site_wallets ADD COLUMN bot_avg REAL NOT NULL DEFAULT 0', 'ALTER TABLE site_wallets ADD COLUMN bot_toks INTEGER NOT NULL DEFAULT 0']) {
     try { await env.DB.prepare(sql).run(); } catch (e) { /* already there */ }
   }
   // one time: wallet limits Free 5, Paid unlimited (0)
@@ -247,6 +252,7 @@ export default {
     env = countDB(env);
     await init(env);
     try { await recheckPending(env, 20); } catch (e) { await logEvent(env, 'error', 'payments', 'Payment check failed: ' + String(e && e.message || e), 'It retries by itself in 5 minutes'); }
+    try { await botSweep(env); } catch (e) { await logEvent(env, 'error', 'wallets', 'Bot check failed: ' + String(e && e.message || e), 'It retries by itself'); }
   }
 };
 
@@ -384,28 +390,9 @@ async function handle(req, env, ctx) {
   if (path === '/hook' && req.method === 'POST') {
     const s = await getSettings(env);
     if (!s.hook_secret || req.headers.get('authorization') !== s.hook_secret) return fail(req, 401, 'Not allowed');
-    let list = []; try { list = await req.json(); } catch (e) { }
-    if (!Array.isArray(list)) list = [list];
-    const T = await tracked(env), rows = [], seen = new Set(), launches = [];
-    for (const tx of list) {
-      if (!tx || !tx.signature || tx.transactionError) continue;
-      const who = new Set([tx.feePayer, ...(tx.tokenTransfers || []).flatMap(x => [x.fromUserAccount, x.toUserAccount]), ...(tx.accountData || []).map(a => a.account)]);
-      for (const w of who) { if (!w || !T.has(w)) continue; const tr = parseTrade(tx, w), k = tx.signature + w; if (tr && !seen.has(k)) { seen.add(k); rows.push([tx.timestamp || now(), w, tr.m, tr.side, Math.round(tr.sol * 1000) / 1000, tx.signature, tr.amt || 0]); } }
-      // a tracked wallet created a token (pump.fun and other launchpads come in as CREATE / TOKEN_MINT)
-      if (tx.feePayer && T.has(tx.feePayer) && /CREATE|MINT/.test(String(tx.type || '')) && !/NFT|CANDY|COMPRESSED/.test(String(tx.type || ''))) {
-        const ms = [...new Set((tx.tokenTransfers || []).map(x => x && x.mint).filter(m => m && !SKIP_MINTS.has(m)))];
-        if (ms.length === 1) launches.push([ms[0], tx.feePayer, tx.timestamp || now(), tx.signature]);
-      }
-    }
-    if (launches.length) { const st = env.DB.prepare('INSERT OR IGNORE INTO dev_launch(mint, wallet, ts, sig) VALUES(?, ?, ?, ?)'); await env.DB.batch(launches.map(r => st.bind(...r))); }
-    if (s.hook_dirty === '1' && now() - (+s.hook_synced || 0) >= 30) { await setSetting(env, 'hook_dirty', '0'); later(syncHook(env, '').catch(() => { })); }
-    if (rows.length) {
-      const st = env.DB.prepare('INSERT OR IGNORE INTO trades(ts, wallet, mint, side, sol, sig, amt) VALUES(?, ?, ?, ?, ?, ?, ?)');
-      await env.DB.batch(rows.map(r => st.bind(...r)));
-      later(bump(env, 'trades', rows.length));
-    }
-    if (Math.random() < 0.01) later(env.DB.batch([env.DB.prepare('DELETE FROM trades WHERE ts < ?').bind(now() - 48 * 3600), env.DB.prepare('DELETE FROM dev_launch WHERE ts < ?').bind(now() - 7 * 86400)]));
-    return json(req, { ok: true, n: rows.length });
+    const txt = await req.text();
+    later(hookWork(env, s, txt, later).catch(e => logEvent(env, 'error', 'tracking', 'Saving trades failed: ' + String(e && e.message || e).slice(0, 160), 'Check Health; it keeps trying with the next trades')));
+    return json(req, { ok: true });   // answer Helius at once so it never times out
   }
 
   // ---------- public app (Scan Holders) ----------
@@ -469,7 +456,7 @@ function parseTrade(tx, w) {
 let TRACKED = { t: 0, set: new Set() };
 async function tracked(env) {
   if (Date.now() - TRACKED.t < 60000) return TRACKED.set;
-  const r = await env.DB.batch([env.DB.prepare('SELECT wallet FROM site_wallets WHERE hidden = 0'), env.DB.prepare('SELECT DISTINCT wallet FROM user_wallets')]);
+  const s = await getSettings(env), r = await env.DB.batch([env.DB.prepare(s.bot_watch === '1' ? 'SELECT wallet FROM site_wallets WHERE hidden IN (0, 2)' : 'SELECT wallet FROM site_wallets WHERE hidden = 0'), env.DB.prepare('SELECT DISTINCT wallet FROM user_wallets')]);
   TRACKED = { t: Date.now(), set: new Set([...(r[0].results || []), ...(r[1].results || [])].map(x => x.wallet)) };
   return TRACKED.set;
 }
@@ -482,16 +469,20 @@ async function syncHook(env, origin) {
   if (origin) await setSetting(env, 'hook_url', url);
   TRACKED.t = 0; const set = await tracked(env), addrs = [...set].slice(0, 100000);
   if (!addrs.length) return { ok: false, error: 'Add some site wallets first' };
-  const body = JSON.stringify({ webhookURL: url, transactionTypes: ['ANY'], accountAddresses: addrs, webhookType: 'enhanced', authHeader: secret });
+  // trading only = swaps, transfers, token creation and the unlabelled kind (pump.fun trades and launches come in as UNKNOWN); falls back if Helius refuses a type
+  const TYPES = s.rx_types === 'any' ? [['ANY']] : [['SWAP', 'BUY', 'SELL', 'TRANSFER', 'TOKEN_MINT', 'CREATE_POOL', 'UNKNOWN'], ['SWAP', 'TRANSFER', 'TOKEN_MINT', 'CREATE_POOL', 'UNKNOWN'], ['ANY']];
   const base = 'https://api.helius.xyz/v0/webhooks', q = '?api-key=' + encodeURIComponent(key);
-  let r = null, id = s.hook_id;
-  for (let i = 0; i < 3; i++) {
+  let r = null, id = s.hook_id, ti = 0;
+  for (let i = 0; i < 5; i++) {
+    const body = JSON.stringify({ webhookURL: url, transactionTypes: TYPES[ti], accountAddresses: addrs, webhookType: 'enhanced', authHeader: secret });
     r = await fetch(id ? `${base}/${id}${q}` : base + q, { method: id ? 'PUT' : 'POST', headers: { 'content-type': 'application/json' }, body });
     await bump(env, 'call_helius');
     if (r.status === 404 && id) { id = ''; continue; }
+    if (r.status === 400 && ti < TYPES.length - 1) { ti++; continue; }
     if (r.status === 429 || r.status >= 500) { await new Promise(res => setTimeout(res, 1500 * (i + 1))); continue; }
     break;
   }
+  if (r && r.ok) await setSetting(env, 'hook_types', TYPES[ti].join(','));
   if (!r || !r.ok) { const msg = 'Helius webhook update failed (' + (r ? r.status : 'no answer') + ')'; await setSetting(env, 'hook_err', msg); await logEvent(env, 'error', 'tracking', msg, 'Tap Sync again in a minute; check the Helius key'); return { ok: false, error: msg }; }
   const j = await r.json().catch(() => ({}));
   if (j.webhookID) await setSetting(env, 'hook_id', j.webhookID);
@@ -941,6 +932,108 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
   return json(req, { ok: true, devNew, tab: spikes ? 'spikes' : only || 'hot', ks, spk: spikes ? { min: Math.round(win / 60), buys: R(RU.spk, 'buys') || 1, market: !!RU.spk.market.on } : undefined, win, plan, mode: ALL ? 'all' : 'tracked', limit: full ? null : FREE, count, tokens: q.get('dry') ? [] : vis, locked: count - vis.length, waiting, filters: f, diag: D });
 }
 
+// ---------- live trades: filters (dust, supply transfers, launches), per-wallet activity for the bot check ----------
+const pumpLike = m => /(pump|bonk|bags|moon)$/.test(m);   // launchpad tokens with a fixed 1B supply
+async function tokenSupply(env, m) {
+  if (pumpLike(m)) return 1e9;
+  const c = await cacheGet(env, 'sup:' + m, 365 * 86400); if (c && c.v) return c.v;
+  const key = await getKey(env, 'helius'); if (!key) return null;
+  try { const r = await rpc(env, key, 'getTokenSupply', [m]); const v = r && r.value && (r.value.uiAmount ?? (+r.value.amount / Math.pow(10, r.value.decimals || 0)));
+    if (v > 0) { await cachePut(env, 'sup:' + m, { v }); return v; } } catch (e) { }
+  return null;
+}
+function actAdd(w, tr, tiny, mint) {
+  const A = MEM.act = MEM.act || new Map(); let x = A.get(w); if (!x) { x = { n: 0, tr: 0, tiny: 0, sol: 0, toks: new Set() }; A.set(w, x); }
+  x.n++; if (tr) { x.tr++; x.sol += tr.sol; if (tr.side === 'buy') x.toks.add(tr.m); } if (tiny) x.tiny++; if (mint && !tr) x.toks.add(mint);
+}
+async function flushAct(env, force) {
+  if (!MEM.act || !MEM.act.size) return; if (!force && Date.now() - (MEM.actT || 0) < 300000) return;
+  const A = MEM.act; MEM.act = new Map(); MEM.actT = Date.now(); const hr = Math.floor(now() / 3600);
+  // only busy wallets are written (3+ events in 5 min) — quiet wallets can't be bots
+  const st = env.DB.prepare(`INSERT INTO wallet_act(wallet, hr, n, tr, tiny, sol, toks) VALUES(?, ?, ?, ?, ?, ?, ?) ON CONFLICT(wallet, hr) DO UPDATE SET n = n + excluded.n, tr = tr + excluded.tr, tiny = tiny + excluded.tiny, sol = sol + excluded.sol, toks = toks + excluded.toks`);
+  const rows = [...A].filter(([, x]) => x.n >= 3).map(([w, x]) => st.bind(w, hr, x.n, x.tr, x.tiny, Math.round(x.sol * 1000) / 1000, x.toks.size));
+  for (let i = 0; i < rows.length; i += 100) await env.DB.batch(rows.slice(i, i + 100));
+  if (Math.random() < 0.05) await env.DB.prepare('DELETE FROM wallet_act WHERE hr < ?').bind(hr - 48).run();
+}
+async function hookWork(env, s, txt, later) {
+  let list = []; try { list = JSON.parse(txt); } catch (e) { }
+  if (!Array.isArray(list)) list = [list];
+  const T = await tracked(env), rows = [], seen = new Set(), launches = [], xfers = [];
+  const swaps = s.rx_swaps !== '0', creates = s.rx_creates !== '0', xfOn = s.rx_xfers !== '0';
+  const minSol = s.rx_min_on === '0' ? 0 : Math.max(0, +s.rx_min_sol || 0), supPct = s.rx_supply_on === '0' ? 0 : Math.max(0, +s.rx_supply || 0);
+  let dust = 0, inN = 0;
+  for (const tx of list) {
+    if (!tx || !tx.signature || tx.transactionError) continue; inN++;
+    const tt = tx.tokenTransfers || [];
+    const who = new Set([tx.feePayer, ...tt.flatMap(x => [x.fromUserAccount, x.toUserAccount]), ...(tx.accountData || []).map(a => a.account)]);
+    for (const w of who) { if (!w || !T.has(w)) continue;
+      const tr = parseTrade(tx, w), k = tx.signature + w;
+      const moved = tt.find(x => x && !SKIP_MINTS.has(x.mint) && (x.toUserAccount === w || x.fromUserAccount === w));
+      actAdd(w, tr, !tr && moved && Math.abs(((tx.accountData || []).find(a => a.account === w) || {}).nativeBalanceChange || 0) < 1e7, moved && moved.mint);
+      if (tr) { if (!swaps || seen.has(k)) continue; if (tr.sol < minSol) { dust++; continue; } seen.add(k); rows.push([tx.timestamp || now(), w, tr.m, tr.side, Math.round(tr.sol * 1000) / 1000, tx.signature, tr.amt || 0, 0]); continue; }
+      // tokens received for free (no SOL paid) — kept only when it's a big share of the supply
+      if (xfOn && supPct > 0) { const solCh = ((tx.accountData || []).find(a => a.account === w) || {}).nativeBalanceChange || 0;
+        if (solCh > -1e7) for (const x of tt) if (x && x.toUserAccount === w && x.fromUserAccount && x.fromUserAccount !== w && !SKIP_MINTS.has(x.mint) && +x.tokenAmount > 0)
+          xfers.push({ ts: tx.timestamp || now(), w, m: x.mint, amt: +x.tokenAmount, from: x.fromUserAccount, sig: tx.signature }); }
+    }
+    // a tracked wallet created a token: labelled CREATE / MINT, or tokens minted fresh (no sender) in a tx it paid for
+    if (creates && tx.feePayer && T.has(tx.feePayer) && !/NFT|CANDY|COMPRESSED/.test(String(tx.type || ''))) {
+      const minted = [...new Set(tt.filter(x => x && !x.fromUserAccount && !SKIP_MINTS.has(x.mint) && +x.tokenAmount >= 1e7).map(x => x.mint))];
+      const ms = /CREATE|MINT/.test(String(tx.type || '')) ? [...new Set(tt.map(x => x && x.mint).filter(m => m && !SKIP_MINTS.has(m)))] : minted;
+      if (ms.length === 1) launches.push([ms[0], tx.feePayer, tx.timestamp || now(), tx.signature]);
+    }
+  }
+  // supply share for free transfers (launchpad tokens = 1B; others looked up once and saved)
+  const byKey = {}; for (const x of xfers) { const k = x.sig + x.w + x.m; byKey[k] = byKey[k] ? { ...byKey[k], amt: byKey[k].amt + x.amt } : x; }
+  let looked = 0;
+  for (const x of Object.values(byKey)) { if (!pumpLike(x.m) && looked >= 20) continue; if (!pumpLike(x.m)) looked++;
+    const sup = await tokenSupply(env, x.m); if (!sup) continue; const pct = x.amt / sup * 100;
+    if (pct >= supPct) rows.push([x.ts, x.w, x.m, 'recv', 0, x.sig, x.amt, Math.round(pct * 100) / 100]); else dust++; }
+  if (launches.length) { const st = env.DB.prepare('INSERT OR IGNORE INTO dev_launch(mint, wallet, ts, sig) VALUES(?, ?, ?, ?)'); await env.DB.batch(launches.map(r => st.bind(...r))); }
+  if (s.hook_dirty === '1' && now() - (+s.hook_synced || 0) >= 30) { await setSetting(env, 'hook_dirty', '0'); later(syncHook(env, '').catch(() => { })); }
+  if (rows.length) { const st = env.DB.prepare('INSERT OR IGNORE INTO trades(ts, wallet, mint, side, sol, sig, amt, pct) VALUES(?, ?, ?, ?, ?, ?, ?, ?)'); await env.DB.batch(rows.map(r => st.bind(...r))); }
+  await bump(env, 'hook_in', inN); if (rows.length) { await bump(env, 'trades', rows.length); await bump(env, 'hook_saved', rows.length); } if (dust) await bump(env, 'hook_dust', dust);
+  await flushAct(env);
+  if (Math.random() < 0.01) await env.DB.batch([env.DB.prepare('DELETE FROM trades WHERE ts < ?').bind(now() - 48 * 3600), env.DB.prepare('DELETE FROM dev_launch WHERE ts < ?').bind(now() - 7 * 86400)]);
+}
+// ---------- bot check: busy wallets in the last 24 h → Bot list (stops watching them) ----------
+const BOT0 = { perDay: { on: 1, v: 300 }, toks: { on: 1, v: 100 }, avg: { on: 1, v: 0.01 }, flip: { on: 0, v: 10 } };
+function botRules(s) { let r = {}; try { r = JSON.parse(s.botrules || '{}') || {}; } catch (e) { } const out = JSON.parse(JSON.stringify(BOT0));
+  for (const k of Object.keys(out)) if (r[k]) { if ('on' in r[k]) out[k].on = r[k].on ? 1 : 0; if (isFinite(+r[k].v)) out[k].v = +r[k].v; } return out; }
+async function botStats(env, ws) {   // 24 h numbers for wallets (activity table + saved trades)
+  const hr = Math.floor(now() / 3600) - 24, out = {};
+  const q = ws ? `AND wallet IN (${ws.map(() => '?').join(',')})` : '';
+  for (const r of (await env.DB.prepare(`SELECT wallet, SUM(n) n, SUM(tr) tr, SUM(tiny) tiny, SUM(sol) sol, SUM(toks) toks FROM wallet_act WHERE hr > ? ${q} GROUP BY wallet ${ws ? '' : 'HAVING SUM(n) >= 50'}`).bind(hr, ...(ws || [])).all()).results || [])
+    out[r.wallet] = { n: r.n, tr: r.tr, tiny: r.tiny, sol: r.sol, toks: r.toks, avg: r.tr + r.tiny ? r.sol / (r.tr + r.tiny) : null, flip: null };
+  return out;
+}
+async function flipSecs(env, w) {   // fastest buy→sell of the same token in the last 24 h
+  const L = (await env.DB.prepare('SELECT ts, mint, side FROM trades WHERE wallet = ? AND ts > ? ORDER BY ts LIMIT 2000').bind(w, now() - 86400).all()).results || [];
+  const lastBuy = {}; let best = null, n = 0;
+  for (const t of L) { if (t.side === 'buy') lastBuy[t.mint] = t.ts; else if (t.side === 'sell' && lastBuy[t.mint] != null) { const d = t.ts - lastBuy[t.mint]; best = best == null ? d : Math.min(best, d); if (d <= 60) n++; } }
+  return { best, quick: n };
+}
+async function botSweep(env, force) {
+  const s = await getSettings(env); if (!force && now() - (+s.bot_swept || 0) < 1800) return { skipped: true };
+  await setSetting(env, 'bot_swept', now()); await flushAct(env, true);
+  const R = botRules(s), st = await botStats(env), site = {};
+  const ws = Object.keys(st);
+  for (let i = 0; i < ws.length; i += 90) { const part = ws.slice(i, i + 90); for (const r of (await env.DB.prepare(`SELECT wallet, keep FROM site_wallets WHERE hidden = 0 AND wallet IN (${part.map(() => '?').join(',')})`).bind(...part).all()).results || []) site[r.wallet] = r; }
+  const flag = [];
+  for (const w of Object.keys(site)) { if (site[w].keep) continue; const x = st[w], why = [];
+    if (R.perDay.on && x.n > R.perDay.v) why.push('nonstop'); if (R.toks.on && x.toks > R.toks.v) why.push('spam');
+    if (R.avg.on && x.avg != null && x.tr + x.tiny >= 20 && x.avg < R.avg.v) why.push('tiny');
+    if (R.flip.on && x.tr >= 20) { const f = await flipSecs(env, w); if (f.best != null && f.best <= R.flip.v && f.quick >= 5) why.push('flip'); }
+    if (why.length) flag.push([w, why.join(','), x]); }
+  const T = now();
+  for (let i = 0; i < flag.length; i += 50) await env.DB.batch(flag.slice(i, i + 50).map(([w, why, x]) => env.DB.prepare('UPDATE site_wallets SET hidden = 2, bot_why = ?, bot_at = ?, bot_n = ?, bot_avg = ?, bot_toks = ? WHERE wallet = ? AND hidden = 0 AND keep = 0').bind(why, T, x.n, Math.round((x.avg || 0) * 10000) / 10000, x.toks, w)));
+  let del = 0; const days = +s.bot_del_days || 0;
+  if (days > 0) { const r = await env.DB.prepare('DELETE FROM site_wallets WHERE hidden = 2 AND bot_at > 0 AND bot_at < ?').bind(T - days * 86400).run(); del = (r.meta && r.meta.changes) || 0; }
+  if (flag.length || del) { TRACKED.t = 0; if (MEM.base) MEM.base.clear(); await setSetting(env, 'hook_dirty', '1');
+    await logEvent(env, 'info', 'wallets', `Bot check: ${flag.length} wallet${flag.length === 1 ? '' : 's'} moved to Bot${del ? `, ${del} deleted after ${days} days` : ''}`); }
+  return { flagged: flag.length, deleted: del };
+}
+
 // ---------- small helpers for the holders data ----------
 const walletLimit = (s, full) => { if (full) { const p = +s.paid_wallets; return p > 0 ? p : null; } return Math.max(1, +s.free_wallets || 5); };   // null = unlimited
 async function stCall(env, key, p, post) {
@@ -1042,10 +1135,10 @@ async function publicApi(req, env, path, s, u, full, later) {
   if (path === '/api/trades') {
     const f = ['all', 'kol', 'smart', 'mine'].includes(q.get('f')) ? q.get('f') : 'all';
     const cond = { all: '(sw.wallet IS NOT NULL OR uw.wallet IS NOT NULL)', kol: "sw.kind = 'kol'", smart: "sw.kind = 'smart'", mine: 'uw.wallet IS NOT NULL' }[f];
-    const rows = (await DB.prepare(`SELECT t.id, t.ts, t.wallet, t.mint, t.side, t.sol, t.sig, sw.kind, sw.name, sw.handle, uw.name uname FROM trades t
+    const rows = (await DB.prepare(`SELECT t.id, t.ts, t.wallet, t.mint, t.side, t.sol, t.sig, t.pct, sw.kind, sw.name, sw.handle, uw.name uname FROM trades t
       LEFT JOIN site_wallets sw ON sw.wallet = t.wallet AND sw.hidden = 0 LEFT JOIN user_wallets uw ON uw.wallet = t.wallet AND uw.user_id = ?
       WHERE t.ts > ? AND ${cond}${scope} ORDER BY t.id DESC LIMIT 60`).bind(uid, t - 86400).all()).results || [];
-    const out = rows.map(r => ({ ts: r.ts, w: r.wallet, mint: r.mint, side: r.side, sol: r.sol, sig: r.sig, name: r.name || r.uname || '', x: r.handle || '', kind: r.uname != null && !r.kind ? 'mine' : r.kind || 'smart' }));
+    const out = rows.map(r => ({ ts: r.ts, w: r.wallet, mint: r.mint, side: r.side, sol: r.sol, sig: r.sig, pct: r.pct || 0, name: r.name || r.uname || '', x: r.handle || '', kind: r.uname != null && !r.kind ? 'mine' : r.kind || 'smart' }));
     const vis = full ? out : out.slice(0, FREE);
     return json(req, { ok: true, plan, limit: full ? null : FREE, trades: vis, locked: out.length - vis.length });
   }
@@ -1053,10 +1146,10 @@ async function publicApi(req, env, path, s, u, full, later) {
   if (path === '/api/token') {
     const mint = q.get('mint') || '';
     if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) return fail(req, 400, 'Not a valid token');
-    const rows = (await DB.prepare(`SELECT t.ts, t.wallet, t.side, t.sol, sw.kind, sw.name, sw.handle, uw.name uname FROM trades t
+    const rows = (await DB.prepare(`SELECT t.ts, t.wallet, t.side, t.sol, t.pct, sw.kind, sw.name, sw.handle, uw.name uname FROM trades t
       LEFT JOIN site_wallets sw ON sw.wallet = t.wallet AND sw.hidden = 0 LEFT JOIN user_wallets uw ON uw.wallet = t.wallet AND uw.user_id = ?
       WHERE t.mint = ? AND t.ts > ? AND (sw.wallet IS NOT NULL OR uw.wallet IS NOT NULL)${scope} ORDER BY t.ts DESC LIMIT 80`).bind(uid, mint, t - 86400).all()).results || [];
-    const out = rows.map(r => ({ ts: r.ts, w: r.wallet, side: r.side, sol: r.sol, name: r.name || r.uname || '', x: r.handle || '', kind: r.uname != null && !r.kind ? 'mine' : r.kind || 'smart' }));
+    const out = rows.map(r => ({ ts: r.ts, w: r.wallet, side: r.side, sol: r.sol, pct: r.pct || 0, name: r.name || r.uname || '', x: r.handle || '', kind: r.uname != null && !r.kind ? 'mine' : r.kind || 'smart' }));
     const vis = full ? out : out.slice(0, FREE);
     // token header data: market numbers, launchpad, socials (real links), volume + change per time frame
     const metas = await metaGet(env, [mint]); let m = metas[mint] || {};
@@ -1602,6 +1695,10 @@ async function owner(req, env, route, s, se, later) {
       let val = v;
       if (['site_live', 'signups', 'payments', 'founder', 'alerts'].includes(k)) val = v === true || v === '1' || v === 1 ? '1' : '0';
       if (['founder_max', 'free_tokens', 'free_wallets', 'paid_wallets'].includes(k)) { val = Math.round(Number(v)); if (!(val >= 0 && val <= 1e6)) return fail(req, 400, 'Enter a number'); }
+      if (['rx_swaps', 'rx_creates', 'rx_xfers', 'rx_supply_on', 'rx_min_on', 'bot_watch'].includes(k)) val = v === true || v === '1' || v === 1 ? '1' : '0';
+      if (k === 'rx_types') { if (!['trade', 'any'].includes(v)) return fail(req, 400, 'Pick trading only or any'); }
+      if (['rx_min_sol', 'rx_supply', 'bot_del_days'].includes(k)) { val = Number(v); if (!(val >= 0 && val <= 100000)) return fail(req, 400, 'Enter a number'); }
+      if (k === 'botrules') { val = typeof v === 'string' ? v : JSON.stringify(v); if (val.length > 4000) return fail(req, 400, 'Rules too long'); try { JSON.parse(val || '{}'); } catch (e) { return fail(req, 400, 'Rules are not valid'); } }
       if (k === 'devrules') { val = typeof v === 'string' ? v : JSON.stringify(v); if (val.length > 8000) return fail(req, 400, 'Rules too long'); try { JSON.parse(val || '{}'); } catch (e) { return fail(req, 400, 'Rules are not valid'); } }
       if (k === 'prices') {
         const p = typeof v === 'string' ? JSON.parse(v) : v;
@@ -1946,13 +2043,41 @@ async function owner(req, env, route, s, se, later) {
     const where = [], args = [];
     if (kind === 'kol' || kind === 'smart' || kind === 'dev') { where.push('kind = ? AND hidden = 0'); args.push(kind); }
     else if (kind === 'hidden') where.push('hidden = 1');
+    else if (kind === 'bot') { where.push('hidden = 2'); const why = q.get('why'); if (['nonstop', 'spam', 'tiny', 'flip'].includes(why)) { where.push("(',' || bot_why || ',') LIKE ?"); args.push('%,' + why + ',%'); } }
+    else where.push('hidden <> 2');
     if (search) { where.push('(wallet LIKE ? OR name LIKE ? OR handle LIKE ?)'); const l = '%' + search.replace(/^@/, '').replace(/[%_]/g, '') + '%'; args.push(l, l, l); }
     const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
-    const order = { new: 'added DESC', old: 'added ASC', name: "CASE WHEN name = '' THEN 1 ELSE 0 END, name COLLATE NOCASE ASC", kind: 'kind ASC, added DESC' }[sort] || 'added DESC';
+    const order = { new: kind === 'bot' ? 'bot_at DESC' : 'added DESC', old: 'added ASC', name: "CASE WHEN name = '' THEN 1 ELSE 0 END, name COLLATE NOCASE ASC", kind: 'kind ASC, added DESC', events: 'bot_n DESC', avg: 'bot_avg ASC', toks: 'bot_toks DESC' }[sort] || 'added DESC';
     const total = await DB.prepare(`SELECT COUNT(*) n FROM site_wallets ${w}`).bind(...args).first();
     const rows = (await DB.prepare(`SELECT * FROM site_wallets ${w} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...args, lim, off).all()).results;
-    const sum = await DB.prepare("SELECT COUNT(*) total, SUM(kind = 'kol' AND hidden = 0) kol, SUM(kind = 'smart' AND hidden = 0) smart, SUM(kind = 'dev' AND hidden = 0) dev, SUM(hidden) hidden FROM site_wallets").first();
-    return json(req, { ok: true, total: total.n, rows, summary: { total: sum.total || 0, kol: sum.kol || 0, smart: sum.smart || 0, dev: sum.dev || 0, hidden: sum.hidden || 0 } });
+    const sum = await DB.prepare("SELECT COUNT(*) total, SUM(kind = 'kol' AND hidden = 0) kol, SUM(kind = 'smart' AND hidden = 0) smart, SUM(kind = 'dev' AND hidden = 0) dev, SUM(hidden = 1) hidden, SUM(hidden = 2) bot FROM site_wallets").first();
+    let share = null; if (kind === 'bot') { const a = await DB.prepare("SELECT SUM(CASE WHEN sw.hidden = 2 THEN w.n ELSE 0 END) b, SUM(w.n) n FROM wallet_act w LEFT JOIN site_wallets sw ON sw.wallet = w.wallet WHERE w.hr > ?").bind(Math.floor(t / 3600) - 24).first(); share = a && a.n ? Math.round(a.b / a.n * 100) : null; }
+    return json(req, { ok: true, total: total.n, rows, share, summary: { total: sum.total || 0, kol: sum.kol || 0, smart: sum.smart || 0, dev: sum.dev || 0, hidden: sum.hidden || 0, bot: sum.bot || 0 } });
+  }
+  if (route === 'wallets/bot' && req.method === 'POST') {   // Bot list actions: delete / keep (not a bot, never flag) / back
+    const ws = (Array.isArray(b.wallets) ? b.wallets : []).filter(isWallet).slice(0, 5000), a = b.action;
+    if (!ws.length || !['delete', 'keep', 'back'].includes(a)) return fail(req, 400, 'Pick wallets and an action');
+    let n = 0;
+    for (let i = 0; i < ws.length; i += 90) { const part = ws.slice(i, i + 90), ph = part.map(() => '?').join(',');
+      const r = await DB.prepare(a === 'delete' ? `DELETE FROM site_wallets WHERE hidden = 2 AND wallet IN (${ph})` : `UPDATE site_wallets SET hidden = 0, bot_why = '', bot_at = 0${a === 'keep' ? ', keep = 1' : ''} WHERE hidden = 2 AND wallet IN (${ph})`).bind(...part).run(); n += (r.meta && r.meta.changes) || 0; }
+    if (a !== 'delete' || (await getSettings(env)).bot_watch === '1') { TRACKED.t = 0; if (MEM.base) MEM.base.clear(); await setSetting(env, 'hook_dirty', '1'); hookLater(env, s, later); }
+    await logEvent(env, 'info', 'wallets', `Bot list: ${n} wallet${n === 1 ? '' : 's'} ${a === 'delete' ? 'deleted' : a === 'keep' ? 'kept (never flagged again)' : 'moved back'}`);
+    return json(req, { ok: true, n });
+  }
+  if (route === 'wallets/act' && req.method === 'GET') {   // one wallet's last 24 h
+    const w = q.get('wallet') || ''; if (!isWallet(w)) return fail(req, 400, 'Not a valid wallet');
+    const st = (await botStats(env, [w]))[w] || null, f = st ? await flipSecs(env, w) : null;
+    const hrs = (await DB.prepare('SELECT hr, n FROM wallet_act WHERE wallet = ? AND hr > ? ORDER BY hr').bind(w, Math.floor(t / 3600) - 24).all()).results || [];
+    const last = (await DB.prepare('SELECT ts, mint, side, sol FROM trades WHERE wallet = ? ORDER BY ts DESC LIMIT 15').bind(w).all()).results || [];
+    return json(req, { ok: true, stats: st, flip: f, hours: hrs, last });
+  }
+  if (route === 'bots/check' && req.method === 'POST') return json(req, { ok: true, ...(await botSweep(env, true)) });
+  if (route === 'hookstats' && req.method === 'GET') {
+    const d = dayOf(), r = (await DB.prepare(`SELECT k, n FROM stats WHERE day = ? AND k IN ('hook_in', 'hook_saved', 'hook_dust', 'trades')`).bind(d).all()).results || [];
+    const o = {}; for (const x of r) o[x.k] = x.n; for (const [k, n] of Object.entries(MEM.bumps || {})) { const [dd, kk] = k.split('|'); if (dd == d && kk in { hook_in: 1, hook_saved: 1, hook_dust: 1 }) o[kk] = (o[kk] || 0) + n; }
+    return json(req, { ok: true, inN: o.hook_in || 0, saved: o.hook_saved || 0, dust: o.hook_dust || 0, types: (await getSettings(env)).hook_types || 'ANY' });
+  }
+  if (false) {
   }
   if (route === 'wallets/add' && req.method === 'POST') {
     // items = [{ wallet, name, handle, kind }] (names kept exactly, e.g. "MIG2 dev"), or text lines

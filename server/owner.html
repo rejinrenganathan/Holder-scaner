@@ -75,6 +75,11 @@ textarea{font-family:ui-monospace,Menlo,monospace;font-size:13px;min-height:100p
 .tg{width:51px;height:31px;border-radius:16px;background:#39393d;position:relative;border:0;flex:none;cursor:pointer;transition:background .25s}
 .tg::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 3px 8px rgba(0,0,0,.15);transition:left .25s cubic-bezier(.3,1.4,.6,1)}
 .tg.on{background:var(--ok)}.tg.on::after{left:22px}
+.ch.chbot:not(.on){color:var(--wa)}.bnote{background:rgba(255,159,10,.12);border-radius:12px;padding:10px 12px;margin:2px 0 10px;font-size:14px}
+.bpl{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-top:4px}.bpl .pl{font-size:11px;padding:2px 7px}.pl.pu{background:rgba(191,90,242,.18);color:#bf5af2}
+.brl{border-bottom:.5px solid var(--sep)}.brv{display:flex;align-items:center;gap:8px;padding:0 0 10px}.brv input{width:90px;text-align:right}.brv.off{opacity:.4;pointer-events:none}
+.bars{display:flex;align-items:flex-end;gap:2px;height:46px;margin:12px 0 4px}.bars i{flex:1;background:var(--wa);border-radius:2px 2px 0 0;min-height:2px}
+.rxv{display:flex;align-items:center;gap:6px}.rxv input{width:72px;text-align:right}.rxv.off{opacity:.4;pointer-events:none}
 /* tab bar */
 .nav{position:fixed;left:0;right:0;bottom:0;z-index:5;display:grid;grid-template-columns:repeat(5,1fr);padding:6px 0 calc(6px + env(safe-area-inset-bottom));
  background:rgba(18,18,18,.8);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);border-top:.5px solid rgba(84,84,88,.5)}
@@ -483,7 +488,7 @@ async function Wallets() {
   const hint = () => { $('#whint').textContent = WS.addAs === 'auto' ? 'One per line: wallet, name, @handle. With @handle = KOL, without = smart. Add the word kol, smart or dev to force it.' : `One per line: wallet, name, @handle. Every wallet is saved as ${{ kol: 'KOL', smart: 'Smart', dev: 'Dev' }[WS.addAs]}.`; };
   hint(); $('#wadd').querySelectorAll('[data-a]').forEach(b => b.onclick = () => { buzz(5); WS.addAs = b.dataset.a; $('#wadd').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); hint(); previewAdd(); });
   bindSeg();
-  $('#wso').value = WS.sort;
+  sortOpts();
   $('#wso').onchange = e => { WS.sort = e.target.value; WS.shown = 10; loadW(); };
   let qt; $('#wq').oninput = e => { clearTimeout(qt); qt = setTimeout(() => { WS.q = e.target.value.trim(); WS.shown = 10; loadW(); }, 300); };
   let pt; const prev = () => { clearTimeout(pt); pt = setTimeout(previewAdd, 350); };
@@ -493,6 +498,87 @@ async function Wallets() {
   $('#wsel').onclick = () => { WS.sel = WS.sel ? null : new Set(); drawW(); };
   $('#wtop').onclick = e => menu(null, [['Export all (.txt)', exportW], ['Delete hidden wallets', () => delW({ hidden: true }, 'all hidden wallets')], ['Delete all…', delAll, true]]);
   loadW();
+}
+const SORT_W = [['new', 'Sort: newest first'], ['old', 'Sort: oldest first'], ['name', 'Sort: name A–Z'], ['kind', 'Sort: by type']];
+const SORT_B = [['events', 'Sort: most events'], ['toks', 'Sort: most tokens bought'], ['avg', 'Sort: smallest average'], ['new', 'Sort: newest flagged']];
+function sortOpts() { const e = $('#wso'); if (!e) return; const L = WS.kind === 'bot' ? SORT_B : SORT_W; if (!L.some(x => x[0] === WS.sort)) WS.sort = L[0][0];
+  e.innerHTML = L.map(([k, l]) => `<option value="${k}">${l}</option>`).join(''); e.value = WS.sort; }
+// ---------- Bot tab: wallets flagged by the bot check (not watched, not in the feed) ----------
+const BWHY = { nonstop: ['Non-stop', 'er'], spam: ['Spam buys', 'wa'], tiny: ['Tiny trades', 'pu'], flip: ['Quick flips', 'ac'] };
+const BOTR = [['perDay', 'Transactions a day', 'more than', 'tx', 300, 1], ['toks', 'Different tokens bought a day', 'more than', 'tokens', 100, 1], ['avg', 'Average trade size', 'under', 'SOL', 0.01, 1], ['flip', 'Buy and sell the same token within', '', 'seconds', 10, 0]];
+async function drawBots() {
+  const s = WS.summary, sel = WS.sel, why = WS.why || '';
+  let html = `<div class="bnote"><b>${fmt(s.bot || 0)} wallets flagged</b> — not watched and not in the feed${WS.share != null ? `<br><span class="mu">Bots made ${WS.share}% of all events in the last 24 h</span>` : ''}</div>
+   <div class="chips" id="bwhy">${[['', 'All flagged'], ['nonstop', 'Non-stop'], ['spam', 'Spam buys'], ['tiny', 'Tiny trades'], ['flip', 'Quick flips']].map(([k, l]) => `<span class="ch ${why === k ? 'on' : ''}" data-y="${k}">${l}</span>`).join('')}</div>
+   <div class="row tap" id="brules" style="margin:4px -16px 0;padding:9px 16px"><div class="sq" style="background:#ff9f0a">${svg('rules')}</div><div class="rl"><div>Bot rules</div><div class="mu" id="brsum">Checked every 30 minutes</div></div><span class="chev">›</span></div>`;
+  if (sel) html += `<div class="selbar"><input type="checkbox" class="ck" id="wsa" ${WS.rows.length && WS.rows.every(r => sel.has(r.wallet)) ? 'checked' : ''}><span style="flex:1">${sel.size} selected</span>
+     <button class="bt" id="bkp" ${sel.size ? '' : 'disabled'}>Keep</button><button class="bt" id="bbk" ${sel.size ? '' : 'disabled'}>Move back</button><button class="bt bd" id="bdl" ${sel.size ? '' : 'disabled'}>Delete</button></div>`;
+  if (!WS.rows.length) html += `<div class="mu center" style="padding:18px 0">${why || WS.q ? 'No flagged wallets match' : 'No bots found yet. The check runs every 30 minutes on wallets that are busy all day.'}</div>`;
+  html += WS.rows.map(r => {
+    const ws = (r.bot_why || '').split(',').filter(Boolean);
+    return `<div class="row ${sel ? '' : 'tap'}" data-bw="${r.wallet}" style="margin:0 -16px;padding:9px 16px">${sel ? `<input type="checkbox" class="ck" data-s="${r.wallet}" ${sel.has(r.wallet) ? 'checked' : ''}>` : ''}
+     <div class="rl"><div>${esc(r.name || short(r.wallet))} <span class="mu">· was ${KN[r.kind] || 'Smart'}</span></div>
+      <div class="mu">${fmt(r.bot_n)} tx/day · ${fmt(r.bot_toks)} tokens · avg ${r.bot_avg ? (+r.bot_avg).toFixed(3) : '—'} SOL</div>
+      <div class="bpl">${ws.map(w => `<span class="pl ${(BWHY[w] || ['', 'ne'])[1]}">${(BWHY[w] || [w])[0]}</span>`).join('')}<span class="mu3">flagged ${ago(r.bot_at)}</span></div></div>
+     ${sel ? '' : `<button class="dots" data-bm="${r.wallet}" aria-label="More">${svg('dots')}</button>`}</div>`;
+  }).join('');
+  if (WS.total > WS.rows.length) html += `<button class="bt wide mt" id="wmore">Show ${Math.min(20, WS.total - WS.rows.length)} more · ${fmt(WS.total - WS.rows.length)} left</button>`;
+  $('#wl').innerHTML = html;
+  api('/api/owner/settings').then(j => { const R = botR(j.settings), on = BOTR.filter(x => R[x[0]].on).length, e = $('#brsum'); if (e) e.textContent = `${on} of ${BOTR.length} on · checked every 30 minutes`; }).catch(() => { });
+  $('#bwhy').querySelectorAll('[data-y]').forEach(c => c.onclick = () => { buzz(5); WS.why = c.dataset.y; WS.shown = 10; loadW(); });
+  $('#brules').onclick = () => botRulesSheet();
+  const more = $('#wmore'); if (more) more.onclick = () => { WS.shown += 20; loadW(); };
+  const R = w => WS.rows.find(x => x.wallet === w);
+  $('#wl').querySelectorAll('[data-bm]').forEach(b => b.onclick = e => { e.stopPropagation(); botMenu(R(b.dataset.bm)); });
+  if (!sel) $('#wl').querySelectorAll('[data-bw]').forEach(el => el.onclick = () => botSheet(R(el.dataset.bw)));
+  else {
+    $('#wl').querySelectorAll('[data-s]').forEach(c => c.onchange = () => { c.checked ? sel.add(c.dataset.s) : sel.delete(c.dataset.s); drawBots(); });
+    $('#wsa').onchange = e => { WS.rows.forEach(r => e.target.checked ? sel.add(r.wallet) : sel.delete(r.wallet)); drawBots(); };
+    $('#bkp').onclick = () => botAct([...sel], 'keep'); $('#bbk').onclick = () => botAct([...sel], 'back');
+    $('#bdl').onclick = () => menu(null, [[`Delete ${sel.size} wallet${sel.size > 1 ? 's' : ''}`, () => botAct([...sel], 'delete'), true]], 'Deleted wallets are removed from your list');
+  }
+}
+async function botAct(ws, a) {
+  try { const r = await api('/api/owner/wallets/bot', { body: { wallets: ws, action: a } });
+    toast(`${fmt(r.n)} wallet${r.n === 1 ? '' : 's'} ${a === 'delete' ? 'deleted' : a === 'keep' ? 'kept · never flagged again' : 'moved back'}`); WS.sel = WS.sel ? new Set() : null; closeSheet(); loadW(); } catch (e) { toast(e.message); }
+}
+const botMenu = r => menu(null, [['See activity', () => botSheet(r)], ['Keep · not a bot', () => botAct([r.wallet], 'keep')], ['Move back to ' + (KN[r.kind] || 'Smart'), () => botAct([r.wallet], 'back')],
+  ['Copy address', () => copy(r.wallet, 'Address copied')], ['Open in Solscan', () => window.open('https://solscan.io/account/' + r.wallet, '_blank')], ['Delete', () => botAct([r.wallet], 'delete'), true]], (r.name || 'Wallet') + ' · ' + short(r.wallet));
+function botSheet(r) {
+  sheet(`<h3>${esc(r.name || short(r.wallet))}</h3><div class="addr mu" style="margin-bottom:8px">${esc(r.wallet)}</div><div id="bact"><span class="spin"></span></div>
+   <div class="g3 mt"><button class="bt" id="bk1">Keep</button><button class="bt" id="bb1">Move back</button><button class="bt bd" id="bd1">Delete</button></div>
+   <div class="mu3 mt">Keep = not a bot: goes back to ${KN[r.kind] || 'Smart'} and is never flagged again.</div>`, async bg => {
+    bg.querySelector('#bk1').onclick = () => botAct([r.wallet], 'keep'); bg.querySelector('#bb1').onclick = () => botAct([r.wallet], 'back'); bg.querySelector('#bd1').onclick = () => botAct([r.wallet], 'delete');
+    try { const j = await api('/api/owner/wallets/act?wallet=' + r.wallet), x = j.stats, e = bg.querySelector('#bact'); if (!e) return;
+      const mx = Math.max(1, ...j.hours.map(h => h.n)), h0 = Math.floor(Date.now() / 3600e3) - 23, by = {}; j.hours.forEach(h => by[h.hr] = h.n);
+      e.innerHTML = !x ? `<div class="mu">No activity in the last 24 h (saved when it was flagged: ${fmt(r.bot_n)} tx/day).</div>` : `
+       <div class="g3"><div class="kp"><div class="mu">Tx · 24h</div><div class="kn">${fmt(x.n)}</div></div><div class="kp"><div class="mu">Tokens</div><div class="kn">${fmt(x.toks)}</div></div><div class="kp"><div class="mu">Avg SOL</div><div class="kn">${x.avg == null ? '—' : x.avg.toFixed(3)}</div></div></div>
+       <div class="bars" title="Events per hour, last 24 h">${Array.from({ length: 24 }, (_, i) => `<i style="height:${Math.max(2, Math.round((by[h0 + i] || 0) / mx * 100))}%"></i>`).join('')}</div><div class="mu3">Events per hour · last 24 h</div>
+       ${j.flip && j.flip.best != null ? `<div class="row"><span>Fastest buy → sell</span><span>${j.flip.best}s</span></div>` : ''}
+       ${j.last.length ? `<div class="mu mt" style="margin-bottom:2px">Last trades</div>` + j.last.slice(0, 6).map(t => `<div class="row"><span>${t.side === 'buy' ? 'Bought' : t.side === 'sell' ? 'Sold' : 'Received'} ${short(t.mint)}</span><span class="mu">${t.sol ? t.sol + ' SOL · ' : ''}${ago(t.ts)}</span></div>`).join('') : ''}`;
+    } catch (e) { const el = bg.querySelector('#bact'); if (el) el.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  });
+}
+const BOT0R = { perDay: { on: 1, v: 300 }, toks: { on: 1, v: 100 }, avg: { on: 1, v: 0.01 }, flip: { on: 0, v: 10 } };
+function botR(st) { let r = {}; try { r = JSON.parse(st.botrules || '{}') || {}; } catch (e) { } const o = JSON.parse(JSON.stringify(BOT0R)); for (const k in o) if (r[k]) Object.assign(o[k], r[k]); return o; }
+async function botRulesSheet() {
+  let st; try { st = (await api('/api/owner/settings')).settings; } catch (e) { return toast(e.message); }
+  const R = botR(st);
+  sheet(`<h3>Bot rules</h3><div class="mu" style="margin-bottom:8px">A wallet is moved to Bot when any rule that is on matches its last 24 hours. Checked every 30 minutes.</div>
+   ${BOTR.map(([k, l, pre, unit]) => `<div class="brl"><div class="row"><div class="rl"><div>${l}</div></div><button class="tg ${R[k].on ? 'on' : ''}" data-br="${k}"></button></div>
+     <div class="brv ${R[k].on ? '' : 'off'}" data-bv="${k}"><span class="mu">${pre}</span><input type="number" inputmode="decimal" step="any" min="0" value="${R[k].v}" data-bi="${k}"><span class="mu">${unit}</span></div></div>`).join('')}
+   <div class="mu" style="margin:14px 2px 4px;font-weight:600">What happens</div>
+   <div class="row"><div class="rl"><div>Stop watching flagged wallets</div><div class="mu">Saves webhook events and credits</div></div><button class="tg ${st.bot_watch === '1' ? '' : 'on'}" id="bwW"></button></div>
+   <div class="row"><div class="rl"><div>Delete after</div><div class="mu">Days in Bot before auto delete (0 = never)</div></div><input type="number" inputmode="numeric" min="0" id="bdd" value="${+st.bot_del_days || 0}" style="width:70px;text-align:right"></div>
+   <div class="row"><div class="rl"><div>Never flag kept wallets</div><div class="mu">Always on — wallets you tap Keep on stay safe</div></div><button class="tg on" disabled style="opacity:.5"></button></div>
+   <div class="g2 mt"><button class="bt" id="brNow">Check now</button><button class="bt bp" id="brSave">Save</button></div>`, bg => {
+    bg.querySelectorAll('[data-br]').forEach(b => b.onclick = () => { buzz(8); b.classList.toggle('on'); bg.querySelector(`[data-bv="${b.dataset.br}"]`).classList.toggle('off', !b.classList.contains('on')); });
+    bg.querySelector('#bwW').onclick = e => { buzz(8); e.target.classList.toggle('on'); };
+    const collect = () => { const o = {}; for (const [k] of BOTR) { const v = +bg.querySelector(`[data-bi="${k}"]`).value; if (!(v >= 0)) throw new Error('Enter a number for every rule'); o[k] = { on: bg.querySelector(`[data-br="${k}"]`).classList.contains('on') ? 1 : 0, v }; } return o; };
+    const save = async () => { await api('/api/owner/settings', { body: { changes: { botrules: collect(), bot_watch: !bg.querySelector('#bwW').classList.contains('on'), bot_del_days: Math.max(0, Math.round(+bg.querySelector('#bdd').value || 0)) } } }); };
+    bg.querySelector('#brSave').onclick = e => act(e.target, async () => { await save(); toast('Bot rules saved'); closeSheet(); loadW(); });
+    bg.querySelector('#brNow').onclick = e => act(e.target, async () => { await save(); const r = await api('/api/owner/bots/check', { body: {} }); toast(`${fmt(r.flagged)} moved to Bot${r.deleted ? ` · ${fmt(r.deleted)} deleted` : ''}`); closeSheet(); loadW(); });
+  });
 }
 // big lists go up in small batches (Cloudflare's free plan allows very little time per request)
 const CHUNK = 200;
@@ -526,9 +612,9 @@ async function saveAdd() {
   toast(`${fmt(tot.add)} wallet${tot.add === 1 ? '' : 's'} added` + (tot.dup ? ` · ${fmt(tot.dup)} already there` : '')); WS.shown = 10; loadW();
 }
 async function loadW() {
-  const p = new URLSearchParams({ kind: WS.kind, sort: WS.sort, q: WS.q, limit: WS.shown });
-  try { const j = await api('/api/owner/wallets?' + p); WS.rows = j.rows; WS.total = j.total; WS.summary = j.summary; } catch (e) { if ($('#wl')) $('#wl').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
-  drawW(); loadBal();
+  const p = new URLSearchParams({ kind: WS.kind, sort: WS.sort, q: WS.q, limit: WS.shown }); if (WS.kind === 'bot' && WS.why) p.set('why', WS.why);
+  try { const j = await api('/api/owner/wallets?' + p); WS.rows = j.rows; WS.total = j.total; WS.summary = j.summary; WS.share = j.share; } catch (e) { if ($('#wl')) $('#wl').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  drawW(); if (WS.kind !== 'bot') loadBal();
 }
 async function loadBal() {
   const need = WS.rows.map(r => r.wallet).filter(w => !(w in WS.bal));
@@ -540,10 +626,12 @@ function drawW() {
   const s = WS.summary; if (!$('#wl')) return;
   $('#wsum').innerHTML = `<div class="hd"><span class="ht">Site wallets · ${fmt(s.total)}</span><span class="pl ne" id="wHk">Tracking…</span></div>
    <div class="g3"><div class="kp"><div class="mu">KOL</div><div class="kn">${fmt(s.kol)}</div></div><div class="kp"><div class="mu">Smart</div><div class="kn">${fmt(s.smart)}</div></div><div class="kp"><div class="mu">Dev</div><div class="kn">${fmt(s.dev || 0)}</div></div></div>
-   ${s.hidden ? `<div class="mu mt">${fmt(s.hidden)} hidden from users</div>` : ''}`;
+   ${s.hidden || s.bot ? `<div class="mu mt">${s.hidden ? fmt(s.hidden) + ' hidden from users' : ''}${s.hidden && s.bot ? ' · ' : ''}${s.bot ? `<span style="color:var(--wa)">${fmt(s.bot)} in Bot</span>` : ''}</div>` : ''}`;
   api('/api/owner/hook').then(j => { const e = $('#wHk'), h = j.hook; if (!e) return; const on = h.on && !h.err; e.className = 'pl ' + (on ? 'ok' : h.err ? 'er' : 'ne'); e.textContent = on ? `Live · ${fmt(h.count)}` : h.err ? 'Tracking problem' : 'Tracking off'; e.onclick = () => { location.hash = 'more/site'; }; }).catch(() => { });
-  $('#wk').innerHTML = [['all', 'All'], ['kol', 'KOL'], ['smart', 'Smart'], ['dev', 'Dev'], ['hidden', 'Hidden']].map(([k, l]) => `<span class="ch ${WS.kind === k ? 'on' : ''}" data-k="${k}">${l}</span>`).join('');
-  $('#wk').querySelectorAll('.ch').forEach(c => c.onclick = () => { WS.kind = c.dataset.k; WS.shown = 10; loadW(); });
+  $('#wk').innerHTML = [['all', 'All'], ['kol', 'KOL'], ['smart', 'Smart'], ['dev', 'Dev'], ['bot', 'Bot' + (s.bot ? ' · ' + fmt(s.bot) : '')], ['hidden', 'Hidden']].map(([k, l]) => `<span class="ch ${WS.kind === k ? 'on' : ''} ${k === 'bot' && s.bot ? 'chbot' : ''}" data-k="${k}">${l}</span>`).join('');
+  $('#wk').querySelectorAll('.ch').forEach(c => c.onclick = () => { if (WS.kind === c.dataset.k) return; buzz(5); const wasBot = WS.kind === 'bot'; WS.kind = c.dataset.k; WS.shown = 10; WS.sel = null;
+    if (WS.kind === 'bot') WS.sort = 'events'; else if (wasBot) WS.sort = 'new'; sortOpts(); loadW(); });
+  if (WS.kind === 'bot') return drawBots();
   $('#wsel').textContent = WS.sel ? 'Done' : 'Select';
   const sel = WS.sel;
   let html = sel ? `<div class="selbar"><input type="checkbox" class="ck" id="wsa" ${WS.rows.length && WS.rows.every(r => sel.has(r.wallet)) ? 'checked' : ''}><span style="flex:1">${sel.size} selected</span>
@@ -1241,7 +1329,7 @@ function More() {
    <div class="sec">Account</div>
    <div class="cd" style="padding:2px 16px"><div class="row"><div class="sq" style="background:#5e5ce6;border-radius:50%">${esc((me.email || me.wallet || '?')[0].toUpperCase())}</div><div class="rl"><div>${esc(me.email || short(me.wallet))}</div><div class="mu">Owner</div></div></div>
     <div class="row tap" id="so" style="margin:0 -16px;padding:9px 16px;color:var(--er)"><div class="sq" style="background:#ff453a">${svg('out')}</div><span style="flex:1">Sign out</span></div></div>
-   <div class="mu3 center" style="margin-top:18px">Holder Scan owner · server v30</div>`;
+   <div class="mu3 center" style="margin-top:18px">Holder Scan owner · server v31</div>`;
   $('#so').onclick = signOut;
 }
 
@@ -1426,6 +1514,18 @@ async function Site() {
    ${hk.err ? `<div class="err">${esc(hk.err)}</div>` : ''}
    <div class="g2 mt"><button class="bt ${hk.on ? '' : 'bp'}" id="hkSync">${hk.on ? 'Sync now' : 'Turn on'}</button>${hk.on ? '<button class="bt bd" id="hkOff">Turn off</button>' : '<span></span>'}</div>
    <div class="mu3 mt">Needs Workers Paid ($5/month): with thousands of wallets the free 100,000 requests a day run out.</div></div>
+  <div class="cd"><div class="hd"><span class="ht">Webhook health · today</span><span class="pl ne" id="hkH">…</span></div>
+   <div class="g3" id="hkS"><span class="spin"></span></div><div class="mu3 mt" id="hkT"></div></div>
+  <div class="cd"><div class="hd"><span class="ht">What to receive</span></div>
+   <div class="mu" style="margin-bottom:4px">Only these are saved — everything else is dropped as dust.</div>
+   <div class="row"><div class="rl"><div>Buys and sells</div><div class="mu">Swaps of tracked wallets</div></div><button class="tg ${s.rx_swaps !== '0' ? 'on' : ''}" data-rx="rx_swaps"></button></div>
+   <div class="row"><div class="rl"><div>Token creation</div><div class="mu">A tracked dev launches a coin</div></div><button class="tg ${s.rx_creates !== '0' ? 'on' : ''}" data-rx="rx_creates"></button></div>
+   <div class="row"><div class="rl"><div>Big supply transfers</div><div class="mu">A tracked wallet is sent tokens for free (from the dev or anyone)</div></div><button class="tg ${s.rx_xfers !== '0' ? 'on' : ''}" data-rx="rx_xfers"></button></div>
+   <div class="row"><div class="rl"><div>Smallest buy / sell</div><div class="rxv ${s.rx_min_on === '0' ? 'off' : ''}" data-rv="rx_min_sol"><input type="number" inputmode="decimal" step="any" min="0" value="${s.rx_min_sol}" data-ri="rx_min_sol"><span class="mu">SOL</span></div></div><button class="tg ${s.rx_min_on !== '0' ? 'on' : ''}" data-rx="rx_min_on" data-rf="rx_min_sol"></button></div>
+   <div class="row"><div class="rl"><div>Transfer at least</div><div class="rxv ${s.rx_supply_on === '0' ? 'off' : ''}" data-rv="rx_supply"><input type="number" inputmode="decimal" step="any" min="0" value="${s.rx_supply}" data-ri="rx_supply"><span class="mu">% of supply</span></div></div><button class="tg ${s.rx_supply_on !== '0' ? 'on' : ''}" data-rx="rx_supply_on" data-rf="rx_supply"></button></div>
+   <div class="row"><div class="rl"><div>Ignore SOL / USDC transfers</div><div class="mu">Always on — plain money moves are never saved</div></div><button class="tg on" disabled style="opacity:.5"></button></div>
+   <div class="row"><div class="rl"><div>Event types from Helius</div><div class="mu">${s.rx_types === 'any' ? 'Everything (heavy)' : 'Trading only: swaps, transfers, token creation'}</div></div><button class="lk" id="rxT">${s.rx_types === 'any' ? 'Use trading only' : 'Use everything'}</button></div>
+   <div class="mu3 mt">Changing event types re-sends the wallet list to Helius (100 credits).</div></div>
   <div class="cd"><div class="hd"><span class="ht">Past trades</span></div>
    <div class="mu" style="margin-bottom:8px">Fill the feed with KOL and smart trades from before live tracking was switched on.</div>
    <div class="seg" id="bfH">${[6, 24, 48].map(h => `<button class="${BFH === h ? 'on' : ''}" data-h="${h}">${h}h</button>`).join('')}</div>
@@ -1448,6 +1548,16 @@ async function Site() {
    ${fresh ? '' : '<div class="mu3">For safety, these four need a sign-in from the last 15 minutes. Sign out (More) and sign in again first.</div>'}</div>`;
   $('#bfH').querySelectorAll('[data-h]').forEach(x => x.onclick = () => { if (BF_RUN) return; BFH = +x.dataset.h; $('#bfH').querySelectorAll('button').forEach(y => y.classList.toggle('on', y === x)); });
   $('#bfGo').onclick = () => backfill();
+  api('/api/owner/hookstats').then(j => { const S = $('#hkS'); if (!S) return; const drop = j.inN ? Math.round(j.dust / Math.max(1, j.inN) * 100) : 0;
+    S.innerHTML = `<div class="kp"><div class="mu">Events in</div><div class="kn">${fmt(j.inN)}</div></div><div class="kp"><div class="mu">Saved</div><div class="kn" style="color:var(--ok)">${fmt(j.saved)}</div></div><div class="kp"><div class="mu">Dropped</div><div class="kn">${fmt(j.dust)}</div></div>`;
+    const h = $('#hkH'), bad = hk.err || (hk.on && !j.inN); h.className = 'pl ' + (!hk.on ? 'ne' : bad ? 'er' : 'ok'); h.textContent = !hk.on ? 'Off' : hk.err ? 'Failing' : !j.inN ? 'Nothing yet' : 'Healthy';
+    $('#hkT').textContent = `Types sent to Helius: ${j.types === 'ANY' ? 'everything' : j.types.split(',').join(', ').toLowerCase()}. Your server answers every delivery at once and saves in the background. Failed deliveries are shown in Helius → Webhooks → Logs.`; }).catch(() => { });
+  document.querySelectorAll('[data-rx]').forEach(b => b.onclick = async () => { buzz(10); const on = !b.classList.contains('on'); b.classList.toggle('on', on);
+    if (b.dataset.rf) $(`[data-rv="${b.dataset.rf}"]`).classList.toggle('off', !on);
+    try { await api('/api/owner/settings', { body: { changes: { [b.dataset.rx]: on } } }); toast('Saved'); } catch (e) { b.classList.toggle('on', !on); toast(e.message); } });
+  document.querySelectorAll('[data-ri]').forEach(i => i.onchange = async () => { const v = +i.value; if (!(v >= 0)) return toast('Enter a number');
+    try { await api('/api/owner/settings', { body: { changes: { [i.dataset.ri]: v } } }); toast('Saved'); } catch (e) { toast(e.message); } });
+  $('#rxT').onclick = e => act(e.target, async () => { await api('/api/owner/settings', { body: { changes: { rx_types: s.rx_types === 'any' ? 'trade' : 'any' } } }); if (hk.on) await api('/api/owner/hook', { body: { action: 'sync' } }); toast('Event types updated'); Site(); });
   $('#hkSync').onclick = e => act(e.target, async () => { const r = (await api('/api/owner/hook', { body: { action: 'sync' } })).result; toast(`Tracking ${fmt(r.count)} wallets`); Site(); });
   const hOff = $('#hkOff'); if (hOff) hOff.onclick = () => menu(null, [['Turn off live tracking', () => act(null, async () => { await api('/api/owner/hook', { body: { action: 'off' } }); toast('Live tracking off'); Site(); }), true]], 'The public feed stops getting new trades');
   document.querySelectorAll('.tg[data-k]').forEach(b => b.onclick = async () => { buzz(10);

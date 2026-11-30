@@ -181,6 +181,7 @@ a{color:var(--acc)}
 /* KOL / Smart cards: latest move line */
 .lmv{display:flex;align-items:center;gap:6px;margin-top:9px;font-size:12.5px;color:var(--tx2);white-space:nowrap;overflow:hidden}.lmv b{color:#fff;font-weight:500;overflow:hidden;text-overflow:ellipsis}.lmv .wav{width:20px;height:20px;font-size:8px;margin:0;border-width:0}.lmv .wav .wmi{width:10px;height:10px;right:-3px;bottom:-3px}
 .ksr{display:flex;gap:6px;align-items:center;margin-bottom:12px}.ksr .chips{flex:1;margin:0}
+.puc{color:#bf5af2}
 </style>
 </head>
 <body>
@@ -188,6 +189,7 @@ a{color:var(--acc)}
 <div class="bar" id="bar"><b id="barT"></b></div>
 <nav class="nav" id="nav" style="display:none"></nav>
 <script>
+const pctS = v => (+v || 0) >= 10 ? Math.round(+v) + '%' : (Math.round((+v || 0) * 10) / 10) + '%';   // share of supply received for free
 'use strict';
 const API = 'https://holder-scan-api.rejinrenganathan.workers.dev';
 const TK = 'sh_token', SEEN = 'sh_seen';
@@ -828,7 +830,7 @@ async function tokenSheet(mint) {
   const tradesTab = el => { if (!TJ) { el.innerHTML = skel(3); return; }
     el.innerHTML = `<div class="wsum" style="grid-template-columns:1fr 1fr"><div><b class="okc">${fmt(TJ.buys)}</b><span>Buys · 24h</span></div><div><b class="erc">${fmt(TJ.sells)}</b><span>Sells · 24h</span></div></div>
      <div class="ig" style="margin-top:12px">${TJ.trades.length ? TJ.trades.map(t => `<div class="ir"><div style="flex:1;min-width:0;padding:9px 0"><div class="wnm">${esc(who(t))} ${kindTag(t.kind)}${scanA(t.w)}</div><div class="mu">${ago(t.ts)} ago</div></div>
-       <div class="trt"><b class="${t.side === 'buy' ? 'okc' : 'erc'}">${t.side === 'buy' ? 'Bought' : 'Sold'}</b><div class="mu">${sol(t.sol, 10)}</div></div></div>`).join('') : '<div class="ir"><span class="mu">No tracked trades in 24h</span></div>'}</div>
+       <div class="trt"><b class="${t.side === 'buy' ? 'okc' : t.side === 'recv' ? 'puc' : 'erc'}">${t.side === 'buy' ? 'Bought' : t.side === 'recv' ? 'Received' : 'Sold'}</b><div class="mu">${t.side === 'recv' ? pctS(t.pct) + ' supply' : sol(t.sol, 10)}</div></div></div>`).join('') : '<div class="ir"><span class="mu">No tracked trades in 24h</span></div>'}</div>
      ${TJ.locked ? `<div class="mt">${lockCard(TJ.locked, 'trades')}</div>` : ''}`; };
   head(); body();
   try { TJ = await api('/api/token?mint=' + encodeURIComponent(mint)); } catch (e) { const el = $('#tbd'); if (el && TS2.tab === 'trades') el.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
@@ -982,7 +984,7 @@ function trackSheet(w, name, handle, mint, row, kind0, done) {
 }
 const who = t => t.x ? '@' + t.x : t.name || short(t.w);
 const tradeLine = t => `<div class="row"><div style="min-width:0;flex:1"><div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(who(t))} ${kindTag(t.kind)}</div><div class="mu">${ago(t.ts)} ago</div></div>
-  <div class="tr"><b class="${t.side === 'buy' ? 'up' : 'dn'}">${t.side === 'buy' ? 'Bought' : 'Sold'}</b><div class="mu">${sol(t.sol)}</div></div></div>`;
+  <div class="tr"><b class="${t.side === 'buy' ? 'up' : t.side === 'recv' ? 'puc' : 'dn'}">${t.side === 'buy' ? 'Bought' : t.side === 'recv' ? 'Received' : 'Sold'}</b><div class="mu">${t.side === 'recv' ? pctS(t.pct) + ' supply' : sol(t.sol)}</div></div></div>`;
 
 // ---------- Trades ----------
 const TS = { f: 'all' };
@@ -999,7 +1001,7 @@ async function Trades(quiet) {
   if (!j.trades.length) { $('#tl').innerHTML = '<div class="cd center mu" style="padding:28px 16px">No trades in the last 24 hours yet.</div>'; return autoRefresh(Trades); }
   $('#tl').innerHTML = `<div class="cd" style="padding:2px 16px">${j.trades.map(t => { const d = M(t.mint);
     return `<div class="tk" data-m="${esc(t.mint)}">${av(d, t.mint)}<div class="tm"><div class="t1" style="font-size:15px">${esc(who(t))} ${kindTag(t.kind)}</div>
-     <div class="t2"><b class="${t.side === 'buy' ? 'up' : 'dn'}">${t.side === 'buy' ? 'Bought' : 'Sold'}</b> ${esc(d ? '$' + d.sym : short(t.mint))} · ${ago(t.ts)} ago</div></div>
+     <div class="t2"><b class="${t.side === 'buy' ? 'up' : t.side === 'recv' ? 'puc' : 'dn'}">${t.side === 'buy' ? 'Bought' : t.side === 'recv' ? 'Received ' + pctS(t.pct) + ' of' : 'Sold'}</b> ${esc(d ? '$' + d.sym : short(t.mint))} · ${ago(t.ts)} ago</div></div>
      <div class="tr"><div class="t1" style="font-size:15px">${sol(t.sol)}</div><div class="t2 mu" style="font-weight:400">${d ? usd(d.mc) : ''}</div></div></div>`; }).join('')}</div>
    ${j.locked ? lockCard(j.locked, 'trades') : ''}`;
   $('#tl').querySelectorAll('.tk[data-m]').forEach(r => r.onclick = () => tokenSheet(r.dataset.m));
