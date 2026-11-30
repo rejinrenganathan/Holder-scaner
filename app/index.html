@@ -196,7 +196,7 @@ a{color:var(--acc)}
 .srp{font-size:11px;font-weight:600;border-radius:7px;padding:1px 6px;margin-left:4px;vertical-align:1px}.srv{text-align:right;display:flex;flex-direction:column;gap:2px;flex:none}.srv b{font-size:15px;font-weight:600}.srv .mu{font-size:12px}
 .srp.mg{background:rgba(255,214,10,.16);color:#ffd60a}.srp.bd{background:rgba(48,209,88,.16);color:#30d158}.srch2{margin:12px 0 8px}.srch2 .ch{cursor:pointer}
 .srp.k{background:rgba(255,214,10,.16);color:#ffd60a}.srp.s{background:rgba(10,132,255,.16);color:#0a84ff}.srp.d{background:rgba(48,209,88,.16);color:#30d158}.srp.m{background:rgba(191,90,242,.16);color:#bf5af2}
-#fwin{max-width:100%;overflow:hidden}.nstg{flex:none;border:0;border-radius:15px;padding:7px 12px;font:inherit;font-size:13px;font-weight:500;background:var(--card);color:var(--tx2);cursor:pointer}.nstg.on{background:#fff;color:#000}body{overflow-x:hidden}
+#fwin{max-width:100%;overflow:hidden}.nwin{flex:none;margin-left:auto;border:0;border-radius:15px;padding:7px 12px;font:inherit;font-size:13px;font-weight:500;background:var(--card);color:var(--tx);cursor:pointer}.nstg{flex:none;border:0;border-radius:15px;padding:7px 12px;font:inherit;font-size:13px;font-weight:500;background:var(--card);color:var(--tx2);cursor:pointer}.nstg.on{background:#fff;color:#000}body{overflow-x:hidden}
 .chatc,.chatc .ic{color:#0a84ff!important}.nxend{text-align:center;color:var(--tx2);font-size:13px;padding:18px 0 8px;cursor:pointer}
 .nxf{display:flex;background:#2c2c2e;border-radius:12px}.nxf label{flex:1;padding:9px 13px;display:block}.nxf label+label{border-left:.5px solid #3a3a3c}.nxf small{display:block;font-size:11px;color:var(--tx2)}
 .nxf input{width:100%;background:none;border:0;color:#fff;font-size:18px;padding:2px 0;outline:none}.nxc .ch{cursor:pointer}
@@ -494,25 +494,51 @@ let NX = (() => { try {
   const o = JSON.parse(localStorage.getItem('sh_new2') || 'null');   // older single set → copied into both sides once
   if (o) { const f = { ...NX0(), ...o }; return { stage: ['bond', 'mig'].includes(f.stage) ? f.stage : 'both', b: { ...f, stage: 'bond' }, m: { ...f, stage: 'mig', curve: null } }; }
 } catch (e) { } return NXA0(); })();
+// v45: Hot / KOL / Smart / Spikes share one filter model (Bonding + Migrated sets), New's filters + wallet filters
+const WXK = 'sh_hot3';
+const WX0 = () => ({ ...NX0(), sort: 'hot', wb: 'all', wn: null, holdN: null, sol: null, big: null, net: null, lastb: 0, nosold: false, wl: [], btx: null, stx: null, ubr: null, bsr: null });
+let WX = (() => { try {
+  const v = JSON.parse(localStorage.getItem(WXK) || 'null');
+  if (v && v.b && v.m) return { stage: ['bond', 'mig'].includes(v.stage) ? v.stage : 'both', b: { ...WX0(), ...v.b, stage: 'bond' }, m: { ...WX0(), ...v.m, stage: 'mig', curve: null } };
+  const h = JSON.parse(localStorage.getItem('sh_hotf') || localStorage.getItem('sh_hot') || 'null');   // old Hot filters → copied into both sides once
+  if (h && typeof h === 'object') { const f = WX0();
+    for (const k of ['age', 'mc', 'liq', 'top', 'dev', 'snp', 'bun', 'fee', 'hld', 'btx', 'stx', 'ubr', 'bsr']) if (h[k] && typeof h[k] === 'object') f[k] = h[k];
+    for (const k of ['paid', 'boost', 'ads']) f[k] = !!h[k]; if (Array.isArray(h.soc)) f.soc = h.soc; if (Array.isArray(h.lpOff)) f.lpOff = h.lpOff;
+    if (h.minsol) f.sol = { min: h.minsol, max: null }; if (h.lastb) f.lastb = h.lastb;
+    if (h.b && !h.b.all) f.wb = h.b.kol && h.b.smart ? 'both' : h.b.kol ? 'kol' : 'smart';
+    if (['hot', 'new', 'buyers', 'sol', 'mc', 'vol', 'fees'].includes(h.sort)) f.sort = h.sort;
+    const st = h.stage && h.stage.bond === false ? 'mig' : h.stage && h.stage.mig === false ? 'bond' : 'both';
+    return { stage: st, b: { ...f, stage: 'bond' }, m: { ...JSON.parse(JSON.stringify(f)), stage: 'mig', curve: null } }; }
+} catch (e) { } return { stage: 'both', b: { ...WX0(), stage: 'bond' }, m: { ...WX0(), stage: 'mig' } }; })();
+const saveWX = () => { try { localStorage.setItem(WXK, JSON.stringify(WX)); } catch (e) { } };
+const wQuery = (tb, o = WX, extra = '') => `/api/feed?tab=${tb}${tb === 'spikes' ? '' : '&win=' + FS.win}&fs=${encodeURIComponent(JSON.stringify(o))}${extra}`;
+const WSEEN = new Map();   // wallet address → name, from the coins on screen (for "Only these wallets")
+const W_SORT = { hot: 'Hot', new: 'Newest', last: 'Last buy', buyers: 'Most wallets', sol: 'SOL in', mc: 'Market cap', vol: 'Volume', hld: 'Holders', fees: 'Trading fees', pc: 'Price change 1h' };
+let SM = 'new';   // which feed the filter sheet is editing: 'new' or 'w' (wallet tabs)
 const nxSides = (o = NX) => o.stage === 'bond' ? ['b'] : o.stage === 'mig' ? ['m'] : ['b', 'm'];
 const nxOn = o => nxActive(o).filter(x => x[0] !== 'sort');
 const saveNX = () => { try { localStorage.setItem(NXK, JSON.stringify(NX)); } catch (e) { } };
-const NX_FREE = new Set(['age', 'mc', 'vol', 'liq', 'stage', 'lpOff']);
+const NX_FREE = new Set(['age', 'mc', 'vol', 'liq', 'stage', 'lpOff', 'wb']);
 const nxOK = k => isPro() || NX_FREE.has(k);
 // kind: usd · cnt · sol · pct · spct (signed %) · dur
 const NXR = { age: ['Token age', 'dur', ['1h', '6h', '24h', '2d', '4d', '7d', '10d']], mc: ['Market cap', 'usd', ['$5K', '$10K', '$50K', '$100K', '$1M']], vol: ['Volume', 'usd', ['$1K', '$10K', '$50K', '$250K', '$1M']],
   liq: ['Liquidity', 'usd', ['$5K', '$25K', '$100K', '$500K']], hld: ['Total holders', 'cnt', ['50', '100', '500', '1K']], fee: ['Trading fees', 'sol', ['1', '5', '20', '100']],
   curve: ['Bonding curve', 'pct', ['50', '70', '90']], top: ['Top 10 holders', 'pct', ['10', '20', '30', '50']], dev: ['Dev holding', 'pct', ['0', '1', '5', '10']], snp: ['Snipers', 'pct', ['1', '5', '15', '30']],
-  bun: ['Bundles', 'pct', ['1', '5', '10', '20']], ins: ['Insiders', 'pct', ['1', '5', '10', '20']], chat: ['Chat messages', 'cnt', ['10', '50', '100', '500']], pc: ['Price change', 'spct', ['-50', '0', '20', '100']] };
+  bun: ['Bundles', 'pct', ['1', '5', '10', '20']], ins: ['Insiders', 'pct', ['1', '5', '10', '20']], chat: ['Chat messages', 'cnt', ['10', '50', '100', '500']], pc: ['Price change', 'spct', ['-50', '0', '20', '100']],
+  wn: ['Wallets bought', 'cnt', ['2', '3', '5', '10']], holdN: ['Still holding', 'cnt', ['1', '2', '3', '5']], sol: ['SOL in', 'sol', ['1', '5', '10', '50']], big: ['Biggest single buy', 'sol', ['1', '2', '5', '10']],
+  net: ['Net flow (in − out)', 'ssol', ['0', '1', '5', '10']], btx: ['Buy tx', 'cnt', ['10', '50', '100', '500']], stx: ['Sell tx', 'cnt', ['10', '50', '100', '500']], ubr: ['Unique buyers', 'cnt', ['10', '50', '100', '500']], bsr: ['Buys per sell', 'x', ['1', '1.5', '2', '3']] };
 const NX_SOC = [['x', 'X'], ['web', 'Website'], ['tg', 'Telegram'], ['ig', 'Instagram'], ['tt', 'TikTok'], ['dc', 'Discord'], ['yt', 'YouTube'], ['rd', 'Reddit'], ['gh', 'GitHub'], ['fb', 'Facebook']];
 const NX_SORT = { new: 'Newest', vol: 'Volume', mc: 'Market cap', fees: 'Trading fees', hld: 'Holders', curve: 'Bonding curve %', chat: 'Community messages' };
-const nxF = (k, v) => { const t = NXR[k][1]; return v == null ? '' : t === 'usd' ? usdC(v) : t === 'dur' ? fDur(v) : t === 'pct' ? (+v) + '%' : t === 'spct' ? (v > 0 ? '+' : '') + (+v) + '%' : t === 'sol' ? '◎' + v : fmt(v); };
-const nxP = (k, raw) => { const t = NXR[k][1], x = String(raw).trim(); if (!x) return null; if (t === 'dur') return parseDur(x); if (t === 'pct' || t === 'spct') { const n = +x.replace('%', ''); return isFinite(n) ? n : NaN; } return parseAmt(x); };
+const nxF = (k, v) => { const t = NXR[k][1]; return v == null ? '' : t === 'usd' ? usdC(v) : t === 'dur' ? fDur(v) : t === 'pct' ? (+v) + '%' : t === 'spct' ? (v > 0 ? '+' : '') + (+v) + '%' : t === 'sol' ? '◎' + v : t === 'ssol' ? (v < 0 ? '−◎' + (-v) : '◎' + v) : t === 'x' ? (+v) + '×' : fmt(v); };
+const nxP = (k, raw) => { const t = NXR[k][1], x = String(raw).trim(); if (!x) return null; if (t === 'dur') return parseDur(x); if (t === 'pct' || t === 'spct') { const n = +x.replace('%', ''); return isFinite(n) ? n : NaN; } if (t === 'ssol' || t === 'x') { const n = +x.replace(/[◎×x\s]/g, '').replace('−', '-'); return isFinite(n) ? n : NaN; } return parseAmt(x); };
 const nxRT = (k, r) => !r ? 'Any' : (r.min != null && r.max != null ? nxF(k, r.min) + ' – ' + nxF(k, r.max) : r.min != null ? nxF(k, r.min) + '+' : '≤ ' + nxF(k, r.max));
-const nxAgeT = r => !r || (r.min == null && r.max == null) ? 'Up to 4 days' : r.min != null && r.max != null ? fDur(r.min) + ' – ' + fDur(r.max) : r.max != null ? 'Up to ' + fDur(r.max) : fDur(r.min) + ' – 4d';
+const nxAgeT = (r, w) => !r || (r.min == null && r.max == null) ? (w ? 'Any' : 'Up to 4 days') : r.min != null && r.max != null ? fDur(r.min) + ' – ' + fDur(r.max) : r.max != null ? 'Up to ' + fDur(r.max) : fDur(r.min) + (w ? '+' : ' – 4d');
 function nxActive(o) {   // [key, short label] for every filter that's on
-  const L = [], d = NX0();
-  if (o.age) L.push(['age', 'Age ' + nxAgeT(o.age).replace('Up to ', '≤ ')]);
+  const L = [], W = 'wb' in o;
+  if (o.age) L.push(['age', 'Age ' + nxAgeT(o.age, W).replace('Up to ', '≤ ')]);
+  if (W) { if (o.wb !== 'all') L.push(['wb', { both: 'KOL + Smart', kol: 'KOL only', smart: 'Smart only' }[o.wb]]);
+    for (const k of ['wn', 'holdN', 'sol', 'big', 'net', 'btx', 'stx', 'ubr', 'bsr']) if (o[k]) L.push([k, NXR[k][0] + ' ' + nxRT(k, o[k])]);
+    if (o.lastb) L.push(['lastb', 'Last buy ≤ ' + fDur(o.lastb)]); if (o.nosold) L.push(['nosold', 'No sold-out']); if (o.wl && o.wl.length) L.push(['wl', o.wl.length + ' wallet' + (o.wl.length > 1 ? 's' : '')]); }
   for (const k of ['mc', 'liq', 'hld', 'fee', 'curve', 'top', 'dev', 'snp', 'bun', 'ins', 'chat']) if (o[k] && !(k === 'curve' && o.stage === 'mig')) L.push([k, NXR[k][0].replace('Total holders', 'Holders').replace('Top 10 holders', 'Top 10') + ' ' + nxRT(k, o[k])]);
   if (o.vol) L.push(['vol', `Vol ${o.vol.tf} ${nxRT('vol', o.vol)}`]);
   if (o.pc) L.push(['pc', `Price ${o.pc.tf} ${nxRT('pc', o.pc)}`]);
@@ -521,7 +547,7 @@ function nxActive(o) {   // [key, short label] for every filter that's on
   if (o.quote.length) L.push(['quote', o.quote.join(' + ')]);
   for (const [k, l] of [['paid', 'DEX paid'], ['boost', 'Boosted'], ['ads', 'Ads'], ['img', 'Has logo']]) if (o[k]) L.push([k, l]);
   if (o.soc.length) L.push(['soc', o.soc.map(x => (NX_SOC.find(z => z[0] === x) || [0, x])[1]).join(' + ')]);
-  if (o.sort !== 'new') L.push(['sort', 'Sort: ' + NX_SORT[o.sort]]);
+  if (o.sort !== (W ? 'hot' : 'new')) L.push(['sort', 'Sort: ' + (W ? W_SORT : NX_SORT)[o.sort]]);
   return L;
 }
 const nxQuery = (o, extra = '') => `/api/feed?tab=new&f=${encodeURIComponent(JSON.stringify(o))}${extra}`;
@@ -606,18 +632,21 @@ async function nxMore() {   // next 20: fetch from whichever side is holding the
   if (!ok) { const m = $('#nxmore'); if (m) { m.innerHTML = 'Tap to load more'; m.onclick = nxMore; } }
 }
 // ---- New filters sheet ----
-let ND = null, NDS = null, NSIDE = 'b', NT = 'lp';
-function newSheet() {
-  NDS = JSON.parse(JSON.stringify(NX)); const sides = nxSides(); if (!sides.includes(NSIDE)) NSIDE = sides[0]; ND = NDS[NSIDE]; NT = NT || 'lp';
-  sheet(`<div class="ihd"><button class="lkb" id="nreset">Reset</button><div class="iht">New filters</div><button class="lkb b" id="ndone">Done</button></div>
+let ND = null, NDS = null, NSIDE = 'b', NT = 'lp', NTN = 'lp', NTW = 'wal';
+const SMW = () => SM === 'w', SMX = () => SMW() ? WX : NX, SMSORT = () => SMW() ? W_SORT : NX_SORT, SM0 = () => SMW() ? WX0() : NX0(), SMDEF = () => SMW() ? 'hot' : 'new';
+const wFixed = () => FS.tab !== 'hot';   // KOL / Smart / Spikes: who bought is set by the tab
+function newSheet(mode) {
+  SM = mode === 'w' ? 'w' : 'new'; NT = SMW() ? NTW : NTN;
+  NDS = JSON.parse(JSON.stringify(SMX())); const sides = nxSides(NDS); if (!sides.includes(NSIDE)) NSIDE = sides[0]; ND = NDS[NSIDE];
+  sheet(`<div class="ihd"><button class="lkb" id="nreset">Reset</button><div class="iht">${SMW() ? 'Filters' : 'New filters'}</div><button class="lkb b" id="ndone">Done</button></div>
    <div class="iseg" id="nside" style="margin:12px 0 0"></div>
    <div class="ig" style="margin-top:12px"><div class="ir tap" id="nsort"><span class="il"><span style="color:var(--tx3)">⇅</span> Sort by</span><span class="iv on" id="nsv"></span></div></div>
    <div class="chips" id="ntabs" style="margin:12px 0 0"></div><div id="nbody" style="min-height:300px;padding-bottom:8px"></div>
    <div class="ift"><button class="bt bp wide" id="hshow">Show tokens</button></div>`, bg => {
-    bg.querySelector('#nreset').onclick = () => { if (!nxOn(ND).length) return; NDS[NSIDE] = { ...NX0(), sort: ND.sort, stage: ND.stage }; ND = NDS[NSIDE]; nxDrawS(); };   // resets only the side being edited
-    bg.querySelector('#nsort').onclick = () => { const o = overlay(`<div class="imn">${Object.entries(NX_SORT).map(([k, l]) => `<button class="imn-r" data-s="${k}"><span>${l}${k === 'vol' ? '<small>Uses your Volume window</small>' : ''}${k !== 'new' && !isPro() ? ' 🔒' : ''}</span>${ND.sort === k ? '<b>✓</b>' : ''}</button>`).join('')}</div>`, 'top');
-      o.querySelectorAll('[data-s]').forEach(r => r.onclick = () => { if (r.dataset.s !== 'new' && !isPro()) return proToast(); NDS.b.sort = NDS.m.sort = r.dataset.s; closeOverlay(); nxDrawS(); }); };   // sort is shared by both sides
-    const go = () => { NDS.m.curve = null; NX = NDS; saveNX(); closeSheet(); Feed(); };
+    bg.querySelector('#nreset').onclick = () => { if (!nxOn(ND).length) return; NDS[NSIDE] = { ...SM0(), sort: ND.sort, stage: ND.stage }; ND = NDS[NSIDE]; nxDrawS(); };   // resets only the side being edited
+    bg.querySelector('#nsort').onclick = () => { const D0 = SMDEF(); const o = overlay(`<div class="imn">${Object.entries(SMSORT()).map(([k, l]) => `<button class="imn-r" data-s="${k}"><span>${l}${k === 'vol' && !SMW() ? '<small>Uses your Volume window</small>' : ''}${k !== D0 && !isPro() ? ' 🔒' : ''}</span>${ND.sort === k ? '<b>✓</b>' : ''}</button>`).join('')}</div>`, 'top');
+      o.querySelectorAll('[data-s]').forEach(r => r.onclick = () => { if (r.dataset.s !== D0 && !isPro()) return proToast(); NDS.b.sort = NDS.m.sort = r.dataset.s; closeOverlay(); nxDrawS(); }); };   // sort is shared by both sides
+    const go = () => { NDS.m.curve = null; if (SMW()) { WX = NDS; saveWX(); } else { NX = NDS; saveNX(); } closeSheet(); Feed(); };
     bg.querySelector('#hshow').onclick = () => { if (bg.querySelector('#hshow').classList.contains('off')) return nxCount(); go(); }; bg.querySelector('#ndone').onclick = go;
     nxDrawS();
   });
@@ -625,33 +654,45 @@ function newSheet() {
 const nxLock = k => nxOK(k) ? '' : ' 🔒';
 function nxDrawS() {
   const body = $('#nbody'); if (!body) return;
-  $('#nsv').innerHTML = `${esc(NX_SORT[ND.sort])} <span style="color:var(--tx3)">⌄</span>`;
+  $('#nsv').innerHTML = `${esc(SMSORT()[ND.sort] || '')} <span style="color:var(--tx3)">⌄</span>`;
   $('#nside').innerHTML = [['b', 'Bonding'], ['m', 'Migrated']].map(([k, l]) => { const c = nxOn(NDS[k]).length; return `<button class="${NSIDE === k ? 'on' : ''}" data-sd="${k}">${l}${c ? ' · ' + c : ''}</button>`; }).join('');
   $('#nside').querySelectorAll('[data-sd]').forEach(b => b.onclick = () => { if (NSIDE === b.dataset.sd) return; buzz(5); NSIDE = b.dataset.sd; ND = NDS[NSIDE]; nxDrawS(); });
-  const cnt = { lp: ['lpOff', 'mkt', 'quote', 'curve'], mkt: ['age', 'mc', 'vol', 'liq', 'hld', 'fee'], aud: ['top', 'dev', 'snp', 'bun', 'ins'], pro: ['paid', 'boost', 'ads', 'soc', 'img', 'chat'], pr: ['pc'] };
-  const on = new Set(nxActive(ND).map(x => x[0]));
-  $('#ntabs').innerHTML = [['lp', 'Launchpads'], ['mkt', 'Market'], ['aud', 'Audit'], ['pro', 'Promotion & social'], ['pr', 'Price']].map(([k, l]) => { const c = cnt[k].filter(x => on.has(x)).length; return `<span class="ch ${NT === k ? 'on' : ''}" data-t="${k}">${l}${c ? ` <span class="tcn">${c}</span>` : ''}</span>`; }).join('');
-  $('#ntabs').querySelectorAll('[data-t]').forEach(c => c.onclick = () => { NT = c.dataset.t; nxDrawS(); });
-  const rv = (k, label, txt, dim) => `<div class="ir tap${dim ? ' dim' : ''}" data-np="${k}"><span>${label}${nxLock(k)}</span><span class="iv ${txt !== 'Any' && txt !== 'All' && txt !== 'Up to 4 days' ? 'on' : ''}">${solH(txt)} <i>${CHEV}</i></span></div>`;
+  const cnt = { wal: ['wb', 'wn', 'holdN', 'sol', 'big', 'lastb', 'nosold', 'net', 'wl', 'btx', 'stx', 'ubr', 'bsr'], lp: ['lpOff', 'mkt', 'quote', 'curve'], mkt: ['age', 'mc', 'vol', 'liq', 'hld', 'fee'], aud: ['top', 'dev', 'snp', 'bun', 'ins'], pro: ['paid', 'boost', 'ads', 'soc', 'img', 'chat'], pr: ['pc'] };
+  const on = new Set(nxActive(ND).map(x => x[0]).filter(k => !(k === 'wb' && wFixed())));
+  $('#ntabs').innerHTML = [...(SMW() ? [['wal', 'Wallets']] : []), ['lp', 'Launchpads'], ['mkt', 'Market'], ['aud', 'Audit'], ['pro', 'Promotion & social'], ['pr', 'Price']].map(([k, l]) => { const c = cnt[k].filter(x => on.has(x)).length; return `<span class="ch ${NT === k ? 'on' : ''}" data-t="${k}">${l}${c ? ` <span class="tcn">${c}</span>` : ''}</span>`; }).join('');
+  $('#ntabs').querySelectorAll('[data-t]').forEach(c => c.onclick = () => { NT = c.dataset.t; if (SMW()) NTW = NT; else NTN = NT; nxDrawS(); });
+  const rv = (k, label, txt, dim) => `<div class="ir tap${dim ? ' dim' : ''}" data-np="${k}"><span>${label}${nxLock(k)}</span><span class="iv ${txt !== 'Any' && txt !== 'All' && txt !== 'Up to 4 days' && txt !== 'Off' ? 'on' : ''}">${solH(txt)} <i>${CHEV}</i></span></div>`;
   const sw = (k, label, onv, attr) => `<div class="ir"><span class="il">${label}${nxLock(k)}</span><button class="tg ${onv ? 'on' : ''}" ${attr} aria-label="${esc(label)}"></button></div>`;
   const G = (t, rows, note) => `<div class="ih"><span>${t}</span></div><div class="ig">${rows}</div>${note ? `<div class="mu" style="margin:6px 4px 0;font-size:12px">${note}</div>` : ''}`;
-  const L = LPSf().length; let h = '';
-  if (NT === 'lp') h = G('POOL', rv('lpOff', 'Launchpads', ND.lpOff.length ? `${Math.max(0, L - ND.lpOff.length)} of ${L}` : 'All') + rv('mkt', 'DEX / market', ND.mkt.length ? ND.mkt.length + ' on' : 'All') + rv('quote', 'Quote token', ND.quote.length ? ND.quote.join(', ') : 'All')
+  const L = LPSf().length, Wm = SMW(); let h = '';
+  if (NT === 'wal') h = (wFixed() ? '' : `<div class="ih"><span>BOUGHT BY</span></div><div class="iseg">${[['all', 'All coins'], ['both', 'KOL + Smart'], ['kol', 'KOL'], ['smart', 'Smart']].map(([k, l]) => `<button class="${ND.wb === k ? 'on' : ''}" data-wb="${k}">${l}</button>`).join('')}</div>`)
+      + G('YOUR WALLETS', rv('wn', 'Wallets bought', nxRT('wn', ND.wn)) + rv('holdN', 'Still holding', nxRT('holdN', ND.holdN)) + rv('sol', 'SOL in', nxRT('sol', ND.sol)) + rv('big', 'Biggest single buy', nxRT('big', ND.big))
+        + rv('lastb', 'Last buy within', ND.lastb ? fDur(ND.lastb) : 'Any') + sw('nosold', 'Hide sold-out coins', ND.nosold, 'data-nf="nosold"') + rv('net', 'Net flow (in − out)', nxRT('net', ND.net))
+        + rv('wl', 'Only these wallets', ND.wl.length ? ND.wl.length + ' wallet' + (ND.wl.length > 1 ? 's' : '') : 'All'),
+        'From your KOL and smart wallets’ trades. Sold-out = half or more of them sold. Coins no tracked wallet bought are hidden while one of these is on.')
+      + G('TRADING · IN THE TIME WINDOW', ['btx', 'stx', 'ubr', 'bsr'].map(k => rv(k, NXR[k][0], nxRT(k, ND[k]))).join(''));
+  else if (NT === 'lp') h = G('POOL', rv('lpOff', 'Launchpads', ND.lpOff.length ? `${Math.max(0, L - ND.lpOff.length)} of ${L}` : 'All') + rv('mkt', 'DEX / market', ND.mkt.length ? ND.mkt.length + ' on' : 'All') + (Wm ? '' : rv('quote', 'Quote token', ND.quote.length ? ND.quote.join(', ') : 'All'))
       + rv('curve', 'Bonding curve %', ND.stage === 'mig' ? 'Off' : nxRT('curve', ND.curve), ND.stage === 'mig'), ND.stage === 'mig' ? "Bonding curve % only works for bonding coins." : 'Launchpad = where the coin was born. DEX / market = where it trades now.');
-  else if (NT === 'mkt') h = G('MARKET', rv('age', 'Token age', nxAgeT(ND.age)) + rv('mc', 'Market cap', nxRT('mc', ND.mc)) + rv('vol', 'Volume', ND.vol ? ND.vol.tf + ' · ' + nxRT('vol', ND.vol) : 'Any') + rv('liq', 'Liquidity', nxRT('liq', ND.liq))
-      + rv('hld', 'Total holders', nxRT('hld', ND.hld)) + rv('fee', 'Trading fees', nxRT('fee', ND.fee)), 'Market cap and liquidity are current values. Token age sets how far back New looks (up to 10 days).');
+  else if (NT === 'mkt') h = G('MARKET', rv('age', 'Token age', nxAgeT(ND.age, Wm)) + rv('mc', 'Market cap', nxRT('mc', ND.mc)) + rv('vol', 'Volume', ND.vol ? ND.vol.tf + ' · ' + nxRT('vol', ND.vol) : 'Any') + rv('liq', 'Liquidity', nxRT('liq', ND.liq))
+      + rv('hld', 'Total holders', nxRT('hld', ND.hld)) + rv('fee', 'Trading fees', nxRT('fee', ND.fee)), Wm ? 'Market cap and liquidity are current values. Volume has its own window.' : 'Market cap and liquidity are current values. Token age sets how far back New looks (up to 10 days).');
   else if (NT === 'aud') h = G('% OF SUPPLY', ['top', 'dev', 'snp', 'bun', 'ins'].map(k => rv(k, NXR[k][0], nxRT(k, ND[k]))).join(''));
   else if (NT === 'pro') h = G('DEXSCREENER', sw('paid', 'DEX paid', ND.paid, 'data-nf="paid"') + sw('boost', 'Boosted', ND.boost, 'data-nf="boost"') + sw('ads', 'Ads', ND.ads, 'data-nf="ads"'), 'Yes / no checks. Not linked to any time window.')
       + G('MUST HAVE', NX_SOC.map(([k, l]) => sw('soc', l, ND.soc.includes(k), `data-soc="${k}"`)).join('') + sw('img', 'Has a logo', ND.img, 'data-nf="img"'))
-      + G('COMMUNITY', rv('chat', 'Chat messages', nxRT('chat', ND.chat)), 'Messages in the coin’s pump.fun community chat, counted by Solana Tracker.');
+      + (Wm ? '' : G('COMMUNITY', rv('chat', 'Chat messages', nxRT('chat', ND.chat)), 'Messages in the coin’s pump.fun community chat, counted by Solana Tracker.'));
   else h = G('PRICE', rv('pc', 'Price change', ND.pc ? ND.pc.tf + ' · ' + nxRT('pc', ND.pc) : 'Any'), 'Use a minus number for down, e.g. Min -50% Max -10%.');
   body.innerHTML = h;
+  body.querySelectorAll('[data-wb]').forEach(b => b.onclick = () => { buzz(6); ND.wb = b.dataset.wb; nxDrawS(); });
   body.querySelectorAll('[data-stg]').forEach(b => b.onclick = () => { if (!nxOK('stage')) return proToast(); buzz(6); ND.stage = b.dataset.stg; nxDrawS(); });
   body.querySelectorAll('[data-nf]').forEach(b => b.onclick = () => { const k = b.dataset.nf; if (!nxOK(k)) return proToast(); buzz(6); ND[k] = !ND[k]; nxDrawS(); });
   body.querySelectorAll('[data-soc]').forEach(b => b.onclick = () => { if (!nxOK('soc')) return proToast(); buzz(6); const k = b.dataset.soc, i = ND.soc.indexOf(k); if (i >= 0) ND.soc.splice(i, 1); else ND.soc.push(k); nxDrawS(); });
   body.querySelectorAll('[data-np]').forEach(x => x.onclick = () => { const k = x.dataset.np; if (!nxOK(k)) return proToast(); if (x.classList.contains('dim')) return toast('Only for bonding coins');
     if (k === 'lpOff') return nxList('Launchpads', [{ items: LPSf().map(n => [n, n]) }], ND.lpOff, true, v => { ND.lpOff = v; });
-    if (k === 'mkt') return nxList('DEX / market', NS.markets && NS.markets.length ? [{ items: NS.markets.map(n => [n, n]) }] : [], ND.mkt, false, v => { ND.mkt = v; }, 'Markets appear here once coins have loaded.');
+    const MK = Wm ? WMK : NS.markets;
+    if (k === 'mkt') return nxList('DEX / market', MK && MK.length ? [{ items: MK.map(n => [n, n]) }] : [], ND.mkt, false, v => { ND.mkt = v; }, 'Markets appear here once coins have loaded.');
+    if (k === 'lastb') { const o = overlay(`<div class="imn">${[[0, 'Any time'], [300, '5 min'], [900, '15 min'], [3600, '1 hour'], [14400, '4 hours'], [86400, '24 hours']].map(([v, l]) => `<button class="imn-r" data-lb="${v}"><span>${l}</span>${(ND.lastb || 0) === v ? '<b>✓</b>' : ''}</button>`).join('')}</div>`, 'top');
+      return o.querySelectorAll('[data-lb]').forEach(r => r.onclick = () => { ND.lastb = +r.dataset.lb; closeOverlay(); nxDrawS(); }); }
+    if (k === 'wl') { const seen = new Map(WSEEN); for (const w of ND.wl) if (!seen.has(w)) seen.set(w, short(w));
+      return nxList('Only these wallets', seen.size ? [{ items: [...seen.entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1]))).map(([w, n]) => [w, n]) }] : [], ND.wl, false, v => { ND.wl = v; }, 'Wallets appear here once coins with wallet buys have loaded.'); }
     if (k === 'quote') return nxList('Quote token', [{ t: 'MOST MEME COINS', items: [['SOL', 'SOL']] }, { t: 'STABLECOINS', items: [['USDC', 'USDC'], ['USDT', 'USDT'], ['USD1', 'USD1'], ['CASH', 'CASH']] }, { t: 'BITCOIN', items: [['CBBTC', 'cbBTC'], ['LBTC', 'LBTC']] }], ND.quote, false, v => { ND.quote = v; });
     nxPick(k); });
   nxCount();
@@ -675,7 +716,7 @@ function nxList(title, groups, cur, offMode, save, empty) {
 }
 // range picker: Min / Max fields, quick chips, own time window for Volume and Price change, unit switch for Token age
 function nxPick(k) {
-  const [title, kind, chips] = NXR[k], WIN = k === 'vol' ? ['5m', '30m', '1h', '6h', '24h'] : k === 'pc' ? ['5m', '30m', '6h', '24h'] : null;
+  const [title, kind, chips] = NXR[k], WIN = k === 'vol' ? ['5m', '30m', '1h', '6h', '24h'] : k === 'pc' ? (SMW() ? ['5m', '30m', '1h', '6h', '24h'] : ['5m', '30m', '6h', '24h']) : null;
   let T = ND[k] ? { ...ND[k] } : { min: null, max: null }; if (WIN && !T.tf) T.tf = k === 'vol' ? '1h' : '5m';
   let unit = kind === 'dur' ? ([T.min, T.max].some(v => v != null && v % 86400) ? ([T.min, T.max].some(v => v != null && v % 3600) ? 60 : 3600) : 86400) : 1;
   const o = overlay('<div class="ipk" id="ipk"></div>', 'bot'), box = o.querySelector('#ipk');
@@ -687,11 +728,11 @@ function nxPick(k) {
       + (WIN ? `<div class="ih"><span>TIME WINDOW</span></div><div class="iseg">${WIN.map(w => `<button class="${T.tf === w ? 'on' : ''}" data-w="${w}">${w}</button>`).join('')}</div>` : '')
       + (kind === 'dur' ? `<div class="ih"><span>UNIT</span></div><div class="iseg">${[[60, 'min'], [3600, 'hours'], [86400, 'days']].map(([u, l]) => `<button class="${unit === u ? 'on' : ''}" data-u="${u}">${l}</button>`).join('')}</div>` : '')
       + `<div class="ih"><span>${k === 'vol' ? 'AMOUNT TRADED IN THAT WINDOW' : kind === 'dur' ? 'AGE' : 'RANGE'}</span></div>
-       <div class="nxf"><label><small>${lab[0]}</small><input id="nmin" inputmode="${kind === 'spct' ? 'text' : 'decimal'}" placeholder="${kind === 'dur' ? 'None' : 'No limit'}" value="${esc(RAW ? RAW.a : show(T.min))}"></label>
-       <label><small>${lab[1]}</small><input id="nmax" inputmode="${kind === 'spct' ? 'text' : 'decimal'}" placeholder="${kind === 'dur' ? '4' : 'No limit'}" value="${esc(RAW ? RAW.c : show(T.max))}"></label></div>
+       <div class="nxf"><label><small>${lab[0]}</small><input id="nmin" inputmode="${kind === 'spct' || kind === 'ssol' ? 'text' : 'decimal'}" placeholder="${kind === 'dur' ? 'None' : 'No limit'}" value="${esc(RAW ? RAW.a : show(T.min))}"></label>
+       <label><small>${lab[1]}</small><input id="nmax" inputmode="${kind === 'spct' || kind === 'ssol' ? 'text' : 'decimal'}" placeholder="${kind === 'dur' ? (SMW() ? 'No limit' : '4') : 'No limit'}" value="${esc(RAW ? RAW.c : show(T.max))}"></label></div>
        <div class="ih"><span>QUICK PICK · ${kind === 'dur' ? 'MAX' : 'MIN'}</span></div><div class="chips nxc">${chips.map(c => `<span class="ch" data-c="${esc(c)}">${esc(kind === 'pct' || kind === 'spct' ? c + '%' : c)}</span>`).join('')}</div>
        <div class="err" style="min-height:18px;margin:8px 4px 0;font-size:13px">${err || ''}</div>
-       <div class="mu" style="font-size:12px;margin:0 4px">${kind === 'dur' ? 'Longest allowed is 10 days. Default 4 days.' : kind === 'usd' ? 'Type 5K, 2.5M or 20000. Leave Max empty for no limit.' : kind === 'spct' ? 'Minus = down. Example: Min 20 = up 20% or more.' : 'Leave a field empty for no limit.'}</div>
+       <div class="mu" style="font-size:12px;margin:0 4px">${kind === 'dur' ? (SMW() ? 'Longest allowed is 10 days.' : 'Longest allowed is 10 days. Default 4 days.') : kind === 'ssol' ? 'Minus = more sold than bought. Example: Min 0 = more SOL in than out.' : kind === 'usd' ? 'Type 5K, 2.5M or 20000. Leave Max empty for no limit.' : kind === 'spct' ? 'Minus = down. Example: Min 20 = up 20% or more.' : 'Leave a field empty for no limit.'}</div>
        <button class="lkb" id="nclr" style="margin:12px auto 0;display:block;color:var(--er)">Clear filter</button>`;
     const rd = () => { T.min = box.querySelector('#nmin').value; T.max = box.querySelector('#nmax').value; };
     box.querySelector('#pl').onclick = closeOverlay;
@@ -704,7 +745,7 @@ function nxPick(k) {
       const conv = x => x === '' ? null : kind === 'dur' ? (isFinite(+x) ? Math.round(+x * unit) : NaN) : kind === 'usd' ? parseAmt(x) : nxP(k, x);
       const mn = conv(a), mx = conv(c); RAW = { a, c };
       if ((a !== '' && !isFinite(mn)) || (c !== '' && !isFinite(mx))) return draw(kind === 'usd' ? 'Use a number like 5K, 2.5M or 20' : 'Use a number');
-      if ((mn != null && mn < (kind === 'spct' ? -100 : 0)) || (mx != null && mx < (kind === 'spct' ? -100 : 0))) return draw(kind === 'spct' ? '-100% is the lowest' : 'Use a number above 0');
+      if (kind !== 'ssol' && ((mn != null && mn < (kind === 'spct' ? -100 : 0)) || (mx != null && mx < (kind === 'spct' ? -100 : 0)))) return draw(kind === 'spct' ? '-100% is the lowest' : 'Use a number above 0');
       if (kind === 'pct' && ((mn != null && mn > 100) || (mx != null && mx > 100))) return draw('100% is the most');
       if (kind === 'dur' && ((mx != null && mx > 864000) || (mn != null && mn > 864000))) return draw('Longest allowed is 10 days');
       if (mn != null && mx != null && mn > mx) return draw('Min must be lower than Max');
@@ -715,33 +756,76 @@ function nxPick(k) {
 }
 function nxCount() {
   const b = $('#hshow'); if (!b) return; clearTimeout(nxCount.t); b.textContent = 'Counting…'; b.className = 'bt bp wide'; const run = (nxCount.run = (nxCount.run || 0) + 1);
-  nxCount.t = setTimeout(async () => { let j = null; try { j = await api(nxQuery(ND, '&dry=1')); } catch (e) { }
+  nxCount.t = setTimeout(async () => { let j = null; try { j = await api(SMW() ? wQuery(FS.tab, { ...NDS, stage: ND.stage }, '&dry=1') : nxQuery(ND, '&dry=1')); } catch (e) { }
     const el = $('#hshow'); if (!el || run !== nxCount.run) return;
     if (!j || (j.stErr && !j.count)) { el.textContent = 'Offline · tap to retry'; el.classList.add('off'); }
     else if (!j.count) { el.textContent = 'No matches'; el.classList.add('none'); }
-    else { const w = ND.stage === 'mig' ? 'migrated' : 'bonding'; el.textContent = j.more || j.count >= 20 ? `Show 20+ ${w} coins` : `Show ${fmt(j.count)} ${w} coin${j.count === 1 ? '' : 's'}`; } }, 500);
+    else { const w = ND.stage === 'mig' ? 'migrated' : 'bonding'; el.textContent = !SMW() && (j.more || j.count >= 20) ? `Show 20+ ${w} coins` : `Show ${fmt(j.count)} ${w} coin${j.count === 1 ? '' : 's'}`; } }, 500);
 }
 const hotQuery = (extra = '') => `/api/feed?tab=hot&win=${FS.win}&f=${encodeURIComponent(JSON.stringify(HF))}${extra}`;
 
-async function HotFeed(quiet) {
-  if (!HOT_WIN.some(([w]) => w === FS.win)) FS.win = 3600;
-  if (!quiet || !$('#fl')) {
-    const on = activeCount(HF);
-    $('#fwin').className = 'hwin';
-    $('#fwin').innerHTML = `<button class="hfb" id="hfb" aria-label="Filters">${FILT_ICO}<span class="hdot ${on ? 'ok' : 'off'}" title="${on ? on + ' filters on' : 'No filters'}"></span></button>` + HOT_WIN.map(([w, l]) => `<span class="ch ${FS.win === w ? 'on' : ''}" data-w="${w}">${l}</span>`).join('');
-    $('#fwin').querySelectorAll('[data-w]').forEach(c => c.onclick = () => { FS.win = +c.dataset.w; Feed(); });
-    $('#hfb').onclick = () => hotSheet();
-    $('#fnote').style.display = 'none';
-  }
-  let j; try { j = await api(hotQuery()); } catch (e) { return feedFail(e, Feed); }
+// v45: one header for Hot / KOL / Smart / Spikes — filter button, Bonding / Migrated chips, time window pill (Spikes: the owner's window)
+let WMK = [];   // markets seen on the wallet tabs (DEX / market list)
+function wHead() {
+  const fixed = wFixed(), L = nxSides(WX).flatMap(sd => nxActive(WX[sd]).filter(x => !(fixed && x[0] === 'wb')));
+  const bOn = WX.stage !== 'mig', mOn = WX.stage !== 'bond', wl = (HOT_WIN.find(([w]) => w === FS.win) || [0, '1h'])[1];
+  const plain = ['mine', 'dev'].includes(FS.tab);   // Mine / Dev: their own lists, time window only
+  $('#fwin').className = 'hwin';
+  const SORT_ICO = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4v16M4 7l3-3 3 3M17 20V4M14 17l3 3 3-3"/></svg>';
+  const SMn = FS.tab === 'dev' ? DSORT : KSORT; if (plain && !SMn[KS.s]) KS.s = 'latest';
+  $('#fwin').innerHTML = (plain ? `<button class="hfb" id="ksb" aria-label="Sort">${SORT_ICO}${KS.s !== 'latest' ? '<span class="hdot ok"></span>' : ''}</button>` : `<button class="hfb" id="wfb" aria-label="Filters${L.length ? ' · ' + L.length + ' on' : ''}">${FILT_ICO}${L.length ? '<span class="hdot ok"></span>' : ''}</button>`
+    + `<button class="nstg${bOn ? ' on' : ''}" data-nst="bond">Bonding</button><button class="nstg${mOn ? ' on' : ''}" data-nst="mig">Migrated</button>`)
+    + (FS.tab === 'spikes' ? '' : `<button class="nwin" id="nwin" aria-label="Time window"${plain ? ' style="margin-left:auto"' : ''}>${wl} <span style="opacity:.6">⌄</span></button>`);
+  if (!plain) $('#wfb').onclick = () => newSheet('w');
+  else $('#ksb').onclick = () => { const o = overlay(`<div class="imn">${Object.entries(SMn).map(([k, [l, sub]]) => `<button class="imn-r" data-ks="${k}"><span>${l}<small>${sub}</small></span>${KS.s === k ? '<b>✓</b>' : ''}</button>`).join('')}</div>`, 'top');
+    o.querySelectorAll('[data-ks]').forEach(r => r.onclick = () => { KS.s = r.dataset.ks; closeOverlay(); Feed(); }); };
+  $('#fwin').querySelectorAll('[data-nst]').forEach(c => c.onclick = () => {   // both on = both sides, each with its own filters; at least one stays on
+    let b = WX.stage !== 'mig', m = WX.stage !== 'bond';
+    if (c.dataset.nst === 'bond') { if (b && !m) return buzz(3); b = !b; } else { if (m && !b) return buzz(3); m = !m; }
+    buzz(5); WX.stage = b && m ? 'both' : b ? 'bond' : 'mig'; saveWX(); Feed(); });
+  const nw = $('#nwin'); if (nw) nw.onclick = () => { const o = overlay(`<div class="imn">${HOT_WIN.map(([w, l]) => `<button class="imn-r" data-w="${w}"><span>${winLab(w)}</span>${FS.win === w ? '<b>✓</b>' : ''}</button>`).join('')}</div>`, 'top');
+    o.querySelectorAll('[data-w]').forEach(r => r.onclick = () => { FS.win = +r.dataset.w; closeOverlay(); Feed(); }); };
+  const fn = $('#fnote');
+  if (FS.tab === 'spikes') { fn.style.cssText = 'margin:0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right'; $('#fwin').append(fn); }
+  else fn.style.display = 'none';
+}
+function wSeen(j) { for (const t of j.tokens) for (const z of t.buyersList || []) if (z.w && !WSEEN.has(z.w)) WSEEN.set(z.w, z.name || (z.x ? '@' + z.x : short(z.w)));
+  if (j.markets) WMK = [...new Set([...WMK, ...j.markets])].slice(0, 60); }
+const W_LAB = { wb: 'Bought by', wn: 'Wallets bought', holdN: 'Still holding', sol: 'SOL in', big: 'Biggest single buy', net: 'Net flow', lastb: 'Last buy within', nosold: 'Hide sold-out', wl: 'Only these wallets', wallet: 'Wallet filters',
+  age: 'Token age', mc: 'Market cap', liq: 'Liquidity', hld: 'Holders', fee: 'Trading fees', top: 'Top 10', dev: 'Dev holding', snp: 'Snipers', bun: 'Bundles', ins: 'Insiders', curve: 'Bonding curve', vol: 'Volume', pc: 'Price change',
+  mkt: 'DEX / market', img: 'Has a logo', soc: 'Socials', paid: 'DEX paid', boost: 'Boosted', ads: 'Ads', btx: 'Buy tx', stx: 'Sell tx', ubr: 'Unique buyers', bsr: 'Buys per sell', lpOff: 'Launchpads' };
+function wEmpty(j, tb) {
+  const fixed = wFixed(), on = nxSides(WX).some(sd => nxActive(WX[sd]).some(x => !(fixed && x[0] === 'wb') && x[0] !== 'sort'));
+  if (on && j.hid && j.hid.n) return emptyC('No matches', `${W_LAB[j.hid.k] || 'A filter'} hides ${fmt(j.hid.n)} coin${j.hid.n === 1 ? '' : 's'}`, ['Edit filters', () => newSheet('w')],
+    ['Reset filters', () => actionSheet('Turn off all filters on these tabs?', 'Reset filters', () => { for (const sd of ['b', 'm']) WX[sd] = { ...WX0(), sort: WX[sd].sort, stage: WX[sd].stage }; saveWX(); Feed(); })]);
+  const w = winLab(FS.win);
+  if (tb === 'mine') return emptyC('No buys yet', `Your wallets made no buys in ${w}`, null, ['Add wallets', () => go('wallets'), 'b']);
+  if (tb === 'spikes') { const r = j.spk || { min: 15, buys: 3 }; return emptyC('No spikes right now', `Coins show here at ${r.buys}+ buys in ${r.min} minutes`); }
+  if (tb === 'hot') return emptyC('Quiet right now', `No coins in ${w}`, null, moreTime());
+  return emptyC('Quiet right now', tb === 'dev' ? `No launches or buys from tracked devs in ${w}` : `No ${tb === 'kol' ? 'KOL' : 'smart'} buys in ${w}`, null, moreTime());
+}
+async function wFeed(quiet, tb) {
+  if (tb !== 'spikes' && !HOT_WIN.some(([w]) => w === FS.win)) FS.win = 3600;
+  if (!quiet || !$('#fl')) wHead();
+  let j; try { j = await api(['mine', 'dev'].includes(tb) ? `/api/feed?tab=${tb}&win=${FS.win}&ks=${KS.s}` : wQuery(tb)); } catch (e) { return feedFail(e, Feed); }
   liveDot(true); devCount(j.devNew);
-  if (tab !== 'feed' || FS.tab !== 'hot' || !$('#fl')) return;
+  if (tab !== 'feed' || FS.tab !== tb || !$('#fl')) return;
+  if (j.off) return emptyC('Dev feed is off', 'It comes back when the owner switches it on');
+  wSeen(j);
+  if (tb === 'spikes') { const r = j.spk || { min: 15, buys: 3 }; $('#fnote').innerHTML = `<span class="mu">${r.buys}+ buys in ${r.min} min${r.market ? ' · market too' : ''}</span>`; }
   for (const t of j.tokens) META.set(t.mint, { t: Date.now(), d: { sym: t.sym, name: t.name, img: t.img, mc: t.mc, liq: t.liq, ch1: t.ch1, ch5: t.pc && t.pc['5m'], ch24: t.pc && t.pc['24h'], age: t.created ? t.created * 1000 : null, url: t.url || null, pair: t.pair || null } });
-  if (!j.tokens.length) { hotEmpty(j); return autoRefresh(Feed); }
+  if (!j.tokens.length) { wEmpty(j, tb); return autoRefresh(Feed); }
   const fake = j.locked ? Array.from({ length: Math.min(4, j.locked) }, (_, i) => `<div class="tk"><div class="av">??</div><div class="tm"><div class="t1">$LOCKED${i + 1}</div><div class="t2">2 KOL · 1 smart · ${sol(12, 10)} in</div></div><div class="tr"><div class="t1">$420K</div><div class="t2 up">+38%</div></div></div>`).join('') : '';
-  $('#fl').innerHTML = `<div class="tl">${j.tokens.map(hotRow).join('')}</div>` + (j.locked ? `<div class="lockwrap"><div class="cd blur" style="padding:2px 16px">${fake}</div><div class="unlock">${lockCard(j.locked, 'tokens')}</div></div>` : '');
+  $('#fl').innerHTML = `<div class="tl">${j.tokens.map(t => hotRow({ ...t, migTag: true, showLm: tb !== 'hot' && tb !== 'spikes' ? true : t.showLm })).join('')}</div>` + (j.locked ? `<div class="lockwrap"><div class="cd blur" style="padding:2px 16px">${fake}</div><div class="unlock">${lockCard(j.locked, 'tokens')}</div></div>` : '');
   bindRows($('#fl'));
   autoRefresh(Feed);
+}
+const HotFeed = quiet => wFeed(quiet, 'hot');
+const SpikeFeed = quiet => wFeed(quiet, 'spikes');
+const KS = { s: 'latest' };
+async function TabFeed(quiet) {
+  if (['kol', 'smart'].includes(FS.tab)) return wFeed(quiet, FS.tab);
+  return wFeed(quiet, FS.tab);   // Mine / Dev: their own lists (no filter sets), same header
 }
 // launchpad badge: the launchpad's own icon, gold once the coin has bonded (migrated)
 const LP_DOM = { 'Pump.fun': 'pump.fun', 'Bonk.fun': 'bonk.fun', 'Bonkers': 'bonkers.fun', 'Raydium LaunchLab': 'raydium.io', 'StonkFun': 'stonk.fun', 'Bags': 'bags.fm', 'Moonit': 'moon.it', 'Boop': 'boop.fun',
@@ -831,51 +915,8 @@ async function walletsSheet(mint, again) {
   draw();
   if (j.pending && !again) setTimeout(() => { if ($('#wsb')) walletsSheet(mint, true); }, 4000);
 }
-// KOL / Smart / Mine tabs: same cards as Hot, latest move line, time frames and a sort menu
 const KSORT = { latest: ['Latest buy', 'Newest wallet buy first'], buyers: ['Most wallets', 'Most of these wallets bought'], sol: ['Most SOL in', 'Biggest total buys'], mc: ['Market cap', 'Biggest first'] };
 const DSORT = { latest: ['Newest', 'Latest launch or buy first'], sol: ['Biggest buy', 'Most SOL in'], mc: ['Market cap', 'Biggest first'], mig: ["Dev's migrate rate", 'Devs whose tokens migrate most'] };
-const KS = { s: 'latest' };
-async function TabFeed(quiet) {
-  if (!HOT_WIN.some(([w]) => w === FS.win)) FS.win = 3600;
-  const SORT_ICO = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4v16M4 7l3-3 3 3M17 20V4M14 17l3 3 3-3"/></svg>';
-  if (!quiet || !$('#fl')) {
-    $('#fwin').className = 'hwin';
-    $('#fwin').innerHTML = `<button class="hfb" id="ksb" aria-label="Sort">${SORT_ICO}${KS.s !== 'latest' ? '<span class="hdot ok"></span>' : ''}</button>` + HOT_WIN.map(([w, l]) => `<span class="ch ${FS.win === w ? 'on' : ''}" data-w="${w}">${l}</span>`).join('');
-    $('#fwin').querySelectorAll('[data-w]').forEach(c => c.onclick = () => { buzz(5); FS.win = +c.dataset.w; Feed(); });
-    const SM = FS.tab === 'dev' ? DSORT : KSORT; if (!SM[KS.s]) KS.s = 'latest';
-    $('#ksb').onclick = () => { const o = overlay(`<div class="imn">${Object.entries(SM).map(([k, [l, sub]]) => `<button class="imn-r" data-ks="${k}"><span>${l}<small>${sub}</small></span>${KS.s === k ? '<b>✓</b>' : ''}</button>`).join('')}</div>`, 'top');
-      o.querySelectorAll('[data-ks]').forEach(r => r.onclick = () => { KS.s = r.dataset.ks; closeOverlay(); Feed(); }); };
-    $('#fnote').style.display = 'none';
-  }
-  const tb = FS.tab;
-  let j; try { j = await api(`/api/feed?tab=${tb}&win=${FS.win}&ks=${KS.s}`); } catch (e) { return feedFail(e, Feed); }
-  liveDot(true); devCount(j.devNew);
-  if (tab !== 'feed' || FS.tab !== tb || !$('#fl')) return;
-  if (j.off) return emptyC('Dev feed is off', 'It comes back when the owner switches it on');
-  for (const t of j.tokens) META.set(t.mint, { t: Date.now(), d: { sym: t.sym, name: t.name, img: t.img, mc: t.mc, liq: t.liq, ch1: t.ch1, ch5: t.pc && t.pc['5m'], ch24: t.pc && t.pc['24h'], age: t.created ? t.created * 1000 : null, url: t.url || null, pair: t.pair || null } });
-  if (!j.tokens.length) { const w = winLab(FS.win);
-    if (tb === 'mine') emptyC('No buys yet', `Your wallets made no buys in ${w}`, null, ['Add wallets', () => go('wallets'), 'b']);
-    else emptyC('Quiet right now', tb === 'dev' ? `No launches or buys from tracked devs in ${w}` : `No ${tb === 'kol' ? 'KOL' : 'smart'} buys in ${w}`, null, moreTime());
-    return autoRefresh(Feed); }
-  const fake = j.locked ? Array.from({ length: Math.min(4, j.locked) }, (_, i) => `<div class="tk"><div class="av">??</div><div class="tm"><div class="t1">$LOCKED${i + 1}</div><div class="t2">2 KOL · ${sol(12, 10)} in</div></div><div class="tr"><div class="t1">$420K</div></div></div>`).join('') : '';
-  $('#fl').innerHTML = `<div class="tl">${j.tokens.map(t => hotRow({ ...t, showLm: true })).join('')}</div>` + (j.locked ? `<div class="lockwrap"><div class="cd blur" style="padding:2px 16px">${fake}</div><div class="unlock">${lockCard(j.locked, 'tokens')}</div></div>` : '');
-  bindRows($('#fl'));
-  autoRefresh(Feed);
-}
-async function SpikeFeed() {
-  let j; try { j = await api('/api/feed?tab=spikes'); } catch (e) { return feedFail(e, Feed); }
-  liveDot(true);
-  if (tab !== 'feed' || FS.tab !== 'spikes' || !$('#fl')) return;
-  for (const t of j.tokens) META.set(t.mint, { t: Date.now(), d: { sym: t.sym, name: t.name, img: t.img, mc: t.mc, liq: t.liq, ch1: t.ch1, ch5: t.pc && t.pc['5m'], ch24: t.pc && t.pc['24h'], age: t.created ? t.created * 1000 : null, url: t.url || null, pair: t.pair || null } });
-  const r = j.spk || { min: 15, buys: 3 };
-  $('#fwin').innerHTML = `<span class="ch on">Last ${r.min} min</span>`;
-  $('#fnote').innerHTML = `<span class="live"></span>${r.buys}+ buys in ${r.min} minutes${r.market ? ' · whole market too' : ''} · ${fmt(j.count)} token${j.count === 1 ? '' : 's'}`;
-  if (!j.tokens.length) { emptyC('No spikes right now', `Coins show here at ${r.buys}+ buys in ${r.min} minutes`); return autoRefresh(Feed); }
-  const fake = j.locked ? Array.from({ length: Math.min(4, j.locked) }, (_, i) => `<div class="tk"><div class="av">??</div><div class="tm"><div class="t1">$LOCKED${i + 1}</div><div class="t2">3 KOL · 2 smart</div></div><div class="tr"><div class="t1">$420K</div></div></div>`).join('') : '';
-  $('#fl').innerHTML = `<div class="tl">${j.tokens.map(hotRow).join('')}</div>` + (j.locked ? `<div class="lockwrap"><div class="cd blur" style="padding:2px 16px">${fake}</div><div class="unlock">${lockCard(j.locked, 'tokens')}</div></div>` : '');
-  bindRows($('#fl'));
-  autoRefresh(Feed);
-}
 // ---------- the filter sheet (iPhone Settings style) ----------
 let HT = 'lp', HD = null, HP = null;   // open tab, draft filters, open sub-page ('lps')
 const FILT_ICO = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>';
@@ -1102,6 +1143,7 @@ async function Feed(quiet) {
     if (FS.tab === 'new') return NewFeed(false);
     if (FS.tab === 'hot') return HotFeed(false).then(() => {});
     if (['kol', 'smart', 'mine', 'dev'].includes(FS.tab)) return TabFeed(false);
+    if (FS.tab === 'spikes') return SpikeFeed(false);
     if ([3600, 14400, 43200, 86400].indexOf(FS.win) < 0) FS.win = 14400;
     $('#fwin').className = 'chips'; $('#fnote').style.display = '';
     $('#fwin').innerHTML = FS.tab === 'spikes' ? '<span class="ch on">Last 15 min</span>' : [[3600, '1h'], [14400, '4h'], [43200, '12h'], [86400, '24h']].map(([w, l]) => `<span class="ch ${FS.win === w ? 'on' : ''}" data-w="${w}">${l}</span>`).join('');
@@ -1110,7 +1152,7 @@ async function Feed(quiet) {
   if (FS.tab === 'new') return NewFeed(true);
   if (FS.tab === 'hot') return HotFeed(true);
   if (['kol', 'smart', 'mine', 'dev'].includes(FS.tab)) return TabFeed(true);
-  if (FS.tab === 'spikes') return SpikeFeed();
+  if (FS.tab === 'spikes') return SpikeFeed(true);
   let j; try { j = await api(`/api/feed?tab=${FS.tab}&win=${FS.win}`); } catch (e) { liveDot(false); if (e.message !== 'down' && $('#fl')) $('#fl').innerHTML = `<div class="cd err">${esc(e.message)}</div>`; return; }
   liveDot(true);
   await meta(j.tokens.map(t => t.mint));

@@ -9,7 +9,7 @@
 // the plan price to the payment wallet with that key attached. The server finds the transfer by the key on Helius, checks recipient,
 // exact amount, confirmation and that the signature was never used before, then turns the plan on. A cron re-checks every 5 minutes.
 
-const API_V = 44;
+const API_V = 45;
 // Owner wallet(s) — always allowed into the dashboard. More owners can be added in Site control.
 const OWNER_WALLETS = 'CZQkA9JszBPP7x2LescrtZwh1LGoxZwnW68wLbdFPz93';
 // Sites allowed to call this API from a browser
@@ -560,10 +560,12 @@ function rulesOf(s) {
 const R = (r, k) => r[k] && r[k].on ? r[k].v : null;   // rule value when on, else null
 const sleep = ms => new Promise(r => setTimeout(r, globalThis.__FAST_TEST ? 0 : ms));   // tests skip the pauses
 function classifyLinks(urls) {
-  const s = { x: false, tg: false, web: false, ig: false, tt: false };
+  const s = { x: false, tg: false, web: false, ig: false, tt: false, dc: false, yt: false, rd: false, gh: false, fb: false };
   for (const u0 of urls) { const u = String(u0 || '').toLowerCase(); if (!u) continue;
     if (/(^|\/\/|\.)(x|twitter)\.com/.test(u)) s.x = true; else if (/(^|\/\/)t\.me\/|telegram/.test(u)) s.tg = true;
-    else if (/instagram\.com/.test(u)) s.ig = true; else if (/tiktok\.com/.test(u)) s.tt = true; else if (/^https?:\/\//.test(u)) s.web = true; }
+    else if (/instagram\.com/.test(u)) s.ig = true; else if (/tiktok\.com/.test(u)) s.tt = true;
+    else if (/discord\.(gg|com)/.test(u)) s.dc = true; else if (/youtube\.com|youtu\.be/.test(u)) s.yt = true; else if (/reddit\.com/.test(u)) s.rd = true;
+    else if (/github\.com/.test(u)) s.gh = true; else if (/facebook\.com|fb\.com/.test(u)) s.fb = true; else if (/^https?:\/\//.test(u)) s.web = true; }
   return s;
 }
 // real link per social (first one found), for the token sheet buttons
@@ -594,7 +596,7 @@ function stMeta(ti) {
   const lpNames = [...new Set([tk.launchpad, ti.launchpad, ...pools.map(p => p && (p.launchpad || p.launchpadName || p.platform))].map(x => x && typeof x === 'object' ? (x.name || x.id || '') : x).filter(x => typeof x === 'string' && x).map(normLp))];
   return { symS: tk.symbol, nameS: tk.name, imgS: tk.image, markets, lpNames, created: ct || null, liqS: main.liquidity ? main.liquidity.usd ?? null : null, mcS: main.marketCap ? main.marketCap.usd ?? null : null,
     freeze: 'freezeAuthority' in sec ? sec.freezeAuthority : undefined, mintA: 'mintAuthority' in sec ? sec.mintAuthority : undefined, curve: typeof main.curvePercentage === 'number' ? main.curvePercentage : null,
-    bundlers: pct(r.bundlers), snipers: pct(r.snipers), top10: typeof r.top10 === 'number' ? r.top10 : null, dev: r.dev && typeof r.dev.percentage === 'number' ? r.dev.percentage : null,
+    bundlers: pct(r.bundlers), snipers: pct(r.snipers), insS: pct(r.insiders), top10: typeof r.top10 === 'number' ? r.top10 : null, dev: r.dev && typeof r.dev.percentage === 'number' ? r.dev.percentage : null,
     fees: r.fees && typeof r.fees.total === 'number' ? r.fees.total : null, holders: typeof ti.holders === 'number' ? ti.holders : null,
     pc30e: ev['30m'] && typeof ev['30m'].priceChangePercentage === 'number' ? ev['30m'].priceChangePercentage : null,
     socS: classifyLinks(Object.values(ext).filter(x => typeof x === 'string')), lnS: pickLinks(Object.values(ext).filter(x => typeof x === 'string')) };
@@ -735,7 +737,7 @@ function view(mint, m, win) {
     ub: m.ub ? m.ub[ubKey(win)] ?? null : null, fees: m.fees ?? null, holders: m.holders ?? null,
     bundlers: m.bundlers ?? null, snipers: m.snipers ?? null, top10: m.top10 ?? null, dev: m.dev ?? null,
     pc: { '5m': (m.pc || {}).m5 ?? null, '30m': m.pc30 ?? m.pc30e ?? null, '6h': (m.pc || {}).h6 ?? null, '24h': (m.pc || {}).h24 ?? null, h1: (m.pc || {}).h1 ?? null },
-    soc: { x: !!(soc.x || so.x), tg: !!(soc.tg || so.tg), web: !!(soc.web || so.web), ig: !!(soc.ig || so.ig), tt: !!(soc.tt || so.tt) },
+    soc: Object.fromEntries(['x', 'tg', 'web', 'ig', 'tt', 'dc', 'yt', 'rd', 'gh', 'fb'].map(k => [k, !!(soc[k] || so[k])])), insiders: m.insS ?? null, markets: Array.isArray(m.markets) ? m.markets : [],
     paid: m.dexPaid || m.paidO || false, boosted: (m.boosts || 0) > 0, ads: typeof m.ads === 'boolean' ? m.ads : null,
     unsafe: (m.freeze !== undefined && m.freeze !== null && m.freeze !== '') || (m.mintA !== undefined && m.mintA !== null && m.mintA !== ''),
     curve: typeof m.curve === 'number' ? m.curve : null, hasST: !!m._st, sym: m.sym || m.symS || '', name: m.name || m.nameS || '', img: m.img || m.imgS || null, price: m.price ?? null };
@@ -767,13 +769,13 @@ const mktScore = (b5, ratio) => Math.max(1, Math.min(99, Math.round(25 * Math.lo
 const inR = (v, r) => !r || (v != null && (r.min == null || v >= r.min) && (r.max == null || v <= r.max));   // filter on + no data → hidden
 // KOL / smart (and the user's own) wallet buys per token + wallet. Site wallets are shared by everyone, so that part is
 // worked out once every 45 s and kept in memory; only the time window is scanned, then 48 h of history for the coins found.
-const AGG = (sel, extra) => `SELECT t.mint, t.wallet, ${sel} SUM(t.sol) bsol, COUNT(*) bn, MIN(t.ts) bfirst FROM trades t ${extra}`;
+const AGG = (sel, extra) => `SELECT t.mint, t.wallet, ${sel} SUM(t.sol) bsol, MAX(t.sol) bmax, COUNT(*) bn, MIN(t.ts) bfirst FROM trades t ${extra}`;
 async function pairHist(env, mints, since, minBuy, wallets) {
   const out = {};
   for (let i = 0; i < mints.length; i += 80) {
     const part = mints.slice(i, i + 80), wq = wallets ? ` AND wallet IN (${wallets.map(() => '?').join(',')})` : '';
     const rs = (await env.DB.prepare(`SELECT mint, wallet, MAX(CASE WHEN side = 'buy' AND sol >= ? THEN ts END) blast, SUM(CASE WHEN side = 'buy' THEN amt ELSE 0 END) bamt,
-      SUM(CASE WHEN side = 'buy' AND amt > 0 THEN sol ELSE 0 END) bsolA, SUM(CASE WHEN side = 'sell' THEN amt ELSE 0 END) samt, SUM(CASE WHEN side = 'sell' THEN 1 ELSE 0 END) sn
+      SUM(CASE WHEN side = 'buy' AND amt > 0 THEN sol ELSE 0 END) bsolA, SUM(CASE WHEN side = 'sell' THEN amt ELSE 0 END) samt, SUM(CASE WHEN side = 'sell' THEN 1 ELSE 0 END) sn, SUM(CASE WHEN side = 'sell' THEN sol ELSE 0 END) ssol, SUM(CASE WHEN side = 'buy' THEN sol ELSE 0 END) b48
       FROM trades WHERE mint IN (${part.map(() => '?').join(',')}) AND ts > ?${wq} GROUP BY mint, wallet`).bind(minBuy, ...part, since, ...(wallets || [])).all()).results || [];
     for (const r of rs) out[r.mint + '|' + r.wallet] = r;
   }
@@ -813,9 +815,16 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
   const win = spikes ? Math.max(60, (R(RU.spk, 'win') || 15) * 60) : isNew ? 3600 : [300, 900, 3600, 14400, 86400].includes(+q.get('win')) ? +q.get('win') : 3600;
   // KOL / Smart / Mine tabs: only that kind of wallet, site rules only (your Hot filters are not used here)
   const only = !spikes && ['kol', 'smart', 'mine', 'dev'].includes(q.get('tab')) ? q.get('tab') : null, DV = RU.dev;
-  const f = spikes || only ? parseFilters(JSON.stringify({ b: { all: false, kol: only !== 'smart', smart: only !== 'kol' } }), full)
+  const W = !isNew && q.get('fs') != null ? (() => { let r = {}; try { r = JSON.parse(q.get('fs')) || {}; } catch (e) { }
+    const st = ['bond', 'mig'].includes(r.stage) ? r.stage : 'both', b = wParse(r.b, full), m = wParse(r.m, full); m.curve = null; m.sort = b.sort;
+    return { stage: st, b, m, vis: st === 'both' ? [b, m] : st === 'bond' ? [b] : [m] }; })() : null;
+  let f = spikes || only ? parseFilters(JSON.stringify({ b: { all: false, kol: only !== 'smart', smart: only !== 'kol' } }), full)
     : isNew ? (() => { let r = {}; try { r = JSON.parse(q.get('f') || '{}') || {}; } catch (e) { } const o = parseFilters('{}', true); o.mc = range(r.mc, 1e13); o.vol = range(r.vol, 1e13); o.sort = 'new'; return o; })()
     : parseFilters(q.get('f'), full);
+  const wAds = W ? W.vis.some(z => z.ads) : false;
+  if (W && !spikes && !only) { const v = W.vis, has = k => v.some(z => z.wb === 'all' || z.wb === 'both' || z.wb === k);
+    f = { ...parseFilters('{}', full), b: { all: v.some(z => z.wb === 'all'), kol: has('kol'), smart: has('smart') } }; }
+  if (W) { f.sort = W.b.sort; f.ads = false; }   // per-side checks below; DEX ads still fetched when a side wants them
   // Buyers: All = whole market + every KOL and smart wallet coin, ranked equally. Otherwise KOL / Smart / both.
   const ALL = !spikes && !isNew && f.b.all, tOnly = !isNew && (f.b.kol || f.b.smart);
   const tracked = ALL || tOnly, FREE = Math.max(1, +s.free_tokens || 4);
@@ -833,6 +842,7 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
       const age = t - r.blast, fresh = age < 900 ? 1 : age < 3600 ? 0.7 : age < 14400 ? 0.4 : 0.2;
       const x = by[r.mint] = by[r.mint] || { mint: r.mint, nb: 0, kol: 0, smart: 0, dev: 0, buyers: 0, solIn: 0, holding: 0, first: Infinity, last: 0, raw: 0, sold: 0, w: [], entrySol: 0, entryAmt: 0, firstPx: null, firstTs: Infinity };
       x[r.kind] = (x[r.kind] || 0) + 1; x.buyers++; x.nb += r.bn; x.solIn += r.bsol; if (holding) x.holding++; else x.sold++;
+      x.big = Math.max(x.big || 0, r.bmax || 0); x.net = (x.net || 0) + (r.b48 || 0) - (r.ssol || 0);
       x.first = Math.min(x.first, r.bfirst); x.last = Math.max(x.last, r.blast);
       x.raw += (r.kind === 'kol' ? 3 : 2) * fresh * (holding ? 1 : 0.3);
       if (r.bamt > 0 && r.bsolA > 0) { x.entrySol += r.bsolA; x.entryAmt += r.bamt; if (r.bfirst < x.firstTs) { x.firstTs = r.bfirst; x.firstPx = r.bsolA / r.bamt; } }
@@ -865,7 +875,7 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
   const mints = toks.map(x => x.mint), metas = await metaGet(env, mints);
   await dexRefresh(env, mints, metas, new Set(toks.filter(x => !x.market).map(x => x.mint)));
   const needST = mints.filter(m => !metas[m] || now() - (metas[m]._st || 0) > 240).slice(0, 40);
-  if (needST.length || f.ads) later(stWork(env, tracked && !ALL ? mints.slice(0, 60) : needST, f.ads).catch(() => 0));
+  if (needST.length || f.ads || wAds) later(stWork(env, tracked && !ALL ? mints.slice(0, 60) : needST, f.ads || wAds).catch(() => 0));
   const px = await solPrice();
   let waiting = 0;
   const pass = [], D = { checked: toks.length, noLp: 0, lpOff: 0, unsafe: 0, rules: 0, filters: 0 }, newLp = {}, HID = {}, MISS = {}, ONLY = {};
@@ -918,6 +928,9 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
     if (f.paid && !v.paid) fails.push('paid');
     if (f.boost && !v.boosted) fails.push('boost');
     if (f.ads && v.ads !== true) { if (v.ads === null) waiting++; fails.push(v.ads === null ? 'ads?' : 'ads'); }
+    if (W) { const mig = v.stage === 'mig';
+      if (mig ? W.stage === 'bond' : W.stage === 'mig') { D.filters++; continue; }   // that side's chip is off
+      const fx = mig ? W.m : W.b; wFails(fx, v, x, m, t, !!(only || spikes), fails, vals); if (fx.ads && v.ads === null) waiting++; }
     if (fails.length) { D.filters++;
       for (const k0 of fails) { const k = k0.replace('?', ''); HID[k] = (HID[k] || 0) + 1; if (k0.endsWith('?')) MISS[k] = (MISS[k] || 0) + 1; }
       if (fails.length === 1 && !fails[0].endsWith('?') && fails[0] in vals) (ONLY[fails[0]] = ONLY[fails[0]] || []).push(vals[fails[0]]);
@@ -929,22 +942,23 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
       holding: full && !x.market ? x.holding : undefined, sold: full && !x.market ? x.sold : undefined,
       buys: v.buys, sells: v.sells, vol: v.vol, spike: x.spike || null, stage: v.stage, lp: v.lp, created: v.created, fees: v.fees, holders: v.holders, curve: v.stage === 'bond' ? v.curve : null, soc: v.soc, dev: v.dev,
       wn: x.buyers || 0, wl: (x.w || []).slice().sort((a, b) => a.ts - b.ts).slice(0, 6).map(z => ({ kind: z.kind, name: z.name, x: z.x })),
-      bundlers: v.bundlers, snipers: v.snipers, top10: v.top10, entryMc: entry,
+      bundlers: v.bundlers, snipers: v.snipers, top10: v.top10, entryMc: entry, big: x.market ? null : Math.round((x.big || 0) * 100) / 100, net: x.market ? null : Math.round((x.net || 0) * 100) / 100,
       lm: x.market || !(x.w || []).length ? null : (z => ({ name: z.name, x: z.x, kind: z.kind, sol: z.sol, ts: z.lt || z.ts, act: z.act || 'buy' }))((x.w || []).slice().sort((a, b) => (b.lt || b.ts) - (a.lt || a.ts))[0]),
       dev: x.dev || 0, launch: x.launch || null, devN: x.devN ?? null, devMig: x.devMig ?? null, buyersList: (x.w || []).sort((a, b) => a.ts - b.ts).slice(0, full ? 12 : 3) });
   }
-  const ks = only && ['latest', 'buyers', 'sol', 'mc', 'mig'].includes(q.get('ks')) ? q.get('ks') : only ? 'latest' : null;
+  const ks = W ? null : only && ['latest', 'buyers', 'sol', 'mc', 'mig'].includes(q.get('ks')) ? q.get('ks') : only ? 'latest' : null;
   const key = ks ? { latest: z => z.last || 0, buyers: z => z.buyers || 0, sol: z => z.solIn || 0, mc: z => z.mc || 0, mig: z => z.devN ? (z.devMig || 0) / z.devN : -1 }[ks]
-    : { hot: z => z.hot, new: z => z.created || 0, buyers: z => z.buyers || 0, sol: z => z.solIn ?? z.vol ?? 0, mc: z => z.mc || 0, vol: z => z.vol || 0, fees: z => z.fees || 0 }[f.sort] || (z => z.hot);
+    : { hot: z => z.hot, new: z => z.created || 0, buyers: z => z.buyers || 0, sol: z => z.solIn ?? z.vol ?? 0, mc: z => z.mc || 0, vol: z => z.vol || 0, fees: z => z.fees || 0,
+      hld: z => z.holders || 0, last: z => z.last || 0, pc: z => z.pc && z.pc.h1 != null ? z.pc.h1 : -1e9 }[f.sort] || (z => z.hot);
   pass.sort((a, b) => key(b) - key(a) || (b.last || 0) - (a.last || 0));
-  const hid = D.filters ? hidSummary(f, HID, MISS, ONLY, pass.length) : null;
+  const hid = D.filters ? hidSummary(W ? W.vis[0] : f, HID, MISS, ONLY, pass.length) : null;
   if (Object.keys(newLp).length) later((async () => { const s2 = await getSettings(env); let seen = {}; try { seen = JSON.parse(s2.lp_seen || '{}'); } catch (e) { }
     let added = 0; for (const [k, mint] of Object.entries(newLp)) if (!seen[k]) { seen[k] = { first: now(), example: mint }; added++; await logEvent(env, 'info', 'launchpads', `New launchpad seen: ${k} (token ${short4(mint)})`, 'More → Launchpads → switch it on if you want it'); }
     if (added) await setSetting(env, 'lp_seen', JSON.stringify(seen)); })().catch(() => { }));
   const count = pass.length, vis = full ? pass.slice(0, 60) : pass.slice(0, FREE);
   const plan = u ? (isOwner(u, s) ? 'owner' : planActive(u) ? u.plan : 'free') : 'guest';
   const devNew = DV.tab.on && follow ? ((await DB.prepare("SELECT COUNT(*) n FROM dev_launch l JOIN site_wallets sw ON sw.wallet = l.wallet AND sw.kind = 'dev' AND sw.hidden = 0 WHERE l.ts > ?").bind(t - 3600).first()) || {}).n || 0 : 0;
-  return json(req, { ok: true, devNew, tab: spikes ? 'spikes' : isNew ? 'new' : only || 'hot', ks, spk: spikes ? { min: Math.round(win / 60), buys: R(RU.spk, 'buys') || 1, market: !!RU.spk.market.on } : undefined, win, plan, mode: ALL ? 'all' : 'tracked', limit: full ? null : FREE, count, tokens: q.get('dry') ? [] : vis, locked: count - vis.length, waiting, filters: f, diag: D, hid });
+  return json(req, { ok: true, devNew, tab: spikes ? 'spikes' : isNew ? 'new' : only || 'hot', ks, spk: spikes ? { min: Math.round(win / 60), buys: R(RU.spk, 'buys') || 1, market: !!RU.spk.market.on } : undefined, win, plan, mode: ALL ? 'all' : 'tracked', limit: full ? null : FREE, count, tokens: q.get('dry') ? [] : vis, locked: count - vis.length, waiting, filters: f, diag: D, hid, sets: !!W, markets: W ? [...new Set(mints.flatMap(mm => (metas[mm] || {}).markets || []))].slice(0, 40) : undefined });
 }
 // ---------- New tab: Solana Tracker /search (whole market, newest → oldest, up to 10 days) + checks it can't do itself ----------
 const NF_FREE = new Set(['age', 'mc', 'vol', 'liq', 'stage', 'lpOff']);
@@ -971,6 +985,50 @@ function nfParse(raw, full) {
     f.pc = pr && (n2(pr.min) != null || n2(pr.max) != null) ? { min: n2(pr.min), max: n2(pr.max), tf: NF_PCTF.includes(pr.tf) ? pr.tf : '5m' } : null;
   } else { f.mkt = []; f.quote = []; f.soc = []; f.paid = f.boost = f.ads = f.img = false; f.pc = null; }
   return f;
+}
+// ---------- v45: Hot / KOL / Smart / Spikes use New's filters + wallet filters; Bonding and Migrated keep their own set ----------
+const W_SORT = ['hot', 'new', 'buyers', 'sol', 'mc', 'vol', 'hld', 'fees', 'last', 'pc'];
+function wParse(r, full) {
+  r = r && typeof r === 'object' ? r : {};
+  const f = nfParse(JSON.stringify({ ...r, sort: 'new' }), full);
+  if (!(r.age && (r.age.min != null || r.age.max != null))) f.age = null;   // wallet tabs: no age limit unless you set one
+  f.sort = full && W_SORT.includes(r.sort) ? r.sort : 'hot'; f.chat = null; f.quote = [];
+  if (f.pc && r.pc && ['5m', '30m', '1h', '6h', '24h'].includes(r.pc.tf)) f.pc.tf = r.pc.tf;   // wallet-tab coins also have a 1h change   // chat count + quote token: not in this coin data
+  f.wb = ['all', 'both', 'kol', 'smart'].includes(r.wb) ? r.wb : 'all';
+  const sr = o => { if (!o || typeof o !== 'object') return null; const c = x => x === '' || x == null || !isFinite(+x) ? null : Math.max(-1e7, Math.min(1e7, +x)); const a = c(o.min), b = c(o.max); return a == null && b == null ? null : { min: a, max: b }; };
+  if (full) {
+    f.wn = nfRange(r.wn, 1e5); f.holdN = nfRange(r.holdN, 1e5); f.sol = nfRange(r.sol, 1e7); f.big = nfRange(r.big, 1e7); f.net = sr(r.net);
+    f.lastb = num(r.lastb, 0, 7 * 86400) || 0; f.nosold = !!r.nosold;
+    f.wl = Array.isArray(r.wl) ? r.wl.filter(x => typeof x === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(x)).slice(0, 30) : [];
+    for (const k of ['btx', 'stx', 'ubr', 'bsr']) f[k] = nfRange(r[k], 1e9);
+  } else { f.wn = f.holdN = f.sol = f.big = f.net = f.btx = f.stx = f.ubr = f.bsr = null; f.lastb = 0; f.nosold = false; f.wl = []; }
+  return f;
+}
+const wWallet = f => !!(f.wn || f.holdN || f.sol || f.big || f.net || f.lastb || f.nosold || f.wl.length);
+const W_VOL = { '5m': 'm5', '1h': 'h1', '6h': 'h6', '24h': 'h24' }, W_PC = { '5m': '5m', '30m': '30m', '1h': 'h1', '6h': '6h', '24h': '24h' };
+function wFails(fx, v, x, m, t, fixedB, fails, vals) {
+  const inr = (val, rg) => !rg || (val != null && (rg.min == null || val >= rg.min) && (rg.max == null || val <= rg.max));
+  const chk = (k, val) => { if (!fx[k]) return; vals[k] = val; if (!inr(val, fx[k])) fails.push(val == null ? k + '?' : k); };
+  if (fx.lpOff.includes(v.lp)) fails.push('lpOff');
+  chk('age', v.created ? t - v.created : null); chk('mc', v.mc); chk('liq', v.liq); chk('hld', v.holders); chk('fee', v.fees);
+  chk('top', v.top10); chk('dev', v.dev); chk('snp', v.snipers); chk('bun', v.bundlers); chk('ins', v.insiders);
+  if (fx.curve) chk('curve', v.stage === 'bond' ? v.curve : null);
+  if (fx.vol) { const sv = (m.stv || {})[fx.vol.tf], dv = W_VOL[fx.vol.tf] ? (m.vol || {})[W_VOL[fx.vol.tf]] : null, val = sv ?? dv ?? null; vals.vol = val; if (!inr(val, fx.vol)) fails.push(val == null ? 'vol?' : 'vol'); }
+  if (fx.pc) { const pv = v.pc[W_PC[fx.pc.tf]] ?? null; vals.pc = pv; if (!inr(pv, fx.pc)) fails.push(pv == null ? 'pc?' : 'pc'); }
+  if (fx.mkt.length && !v.markets.some(k => fx.mkt.includes(k))) fails.push('mkt');
+  if (fx.img && !v.img) fails.push('img');
+  if (fx.soc.length && !fx.soc.every(k => v.soc[k])) fails.push('soc');
+  if (fx.paid && !v.paid) fails.push('paid'); if (fx.boost && !v.boosted) fails.push('boost');
+  if (fx.ads && v.ads !== true) fails.push(v.ads === null ? 'ads?' : 'ads');
+  chk('btx', v.buys); chk('stx', v.sells); chk('ubr', v.ub); chk('bsr', v.bs);
+  if (!fixedB) { if (fx.wb !== 'all' && x.market) fails.push('wb'); else if (fx.wb === 'kol' && !(x.kol > 0)) fails.push('wb'); else if (fx.wb === 'smart' && !(x.smart > 0)) fails.push('wb'); }
+  if (wWallet(fx)) {
+    if (x.market) fails.push('wallet?');   // whole-market coins have no wallet data → hidden while a wallet filter is on
+    else { chk('wn', x.buyers); chk('holdN', x.holding); chk('sol', x.solIn); chk('big', x.big || 0); chk('net', Math.round((x.net || 0) * 100) / 100);
+      if (fx.lastb && !(t - x.last <= fx.lastb)) fails.push('lastb');
+      if (fx.nosold && x.buyers && x.sold / x.buyers >= 0.5) fails.push('nosold');
+      if (fx.wl.length && !(x.w || []).some(z => fx.wl.includes(z.w))) fails.push('wl'); }
+  }
 }
 const nfSec = x => !x ? null : x > 1e12 ? Math.floor(x / 1000) : Math.floor(x);
 const nfPc = (r, tf) => {   // price change % for a window — Solana Tracker field names differ by endpoint, so every known shape is read
