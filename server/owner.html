@@ -78,6 +78,10 @@ textarea{font-family:ui-monospace,Menlo,monospace;font-size:13px;min-height:100p
 .ch.chbot:not(.on){color:var(--wa)}.bnote{background:rgba(255,159,10,.12);border-radius:12px;padding:10px 12px;margin:2px 0 10px;font-size:14px}
 .bpl{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-top:4px}.bpl .pl{font-size:11px;padding:2px 7px}.pl.pu{background:rgba(191,90,242,.18);color:#bf5af2}
 .brl{border-bottom:.5px solid var(--sep)}.brv{display:flex;align-items:center;gap:8px;padding:0 0 10px}.brv input{width:90px;text-align:right}.brv.off{opacity:.4;pointer-events:none}
+.scd{background:#2c2c2e;border-radius:16px;padding:16px;margin:2px 0 12px}.scd b{font-size:17px;font-weight:600}
+.scta{display:block;width:100%;background:#fff;color:#000;border:0;border-radius:14px;padding:13px;font-size:16px;font-weight:600;margin-top:14px;cursor:pointer}
+.sln{display:block;width:100%;background:none;border:0;color:#8e8e93;font-size:15px;margin-top:10px;cursor:pointer;padding:4px}
+.sbar{height:6px;border-radius:3px;background:#2c2c2e;margin:12px 0 6px;overflow:hidden}.sbar i{display:block;height:100%;background:var(--wa);border-radius:3px;transition:width .4s}
 .bars{display:flex;align-items:flex-end;gap:2px;height:46px;margin:12px 0 4px}.bars i{flex:1;background:var(--wa);border-radius:2px 2px 0 0;min-height:2px}
 .rxv{display:flex;align-items:center;gap:6px}.rxv input{width:72px;text-align:right}.rxv.off{opacity:.4;pointer-events:none}
 /* tab bar */
@@ -508,7 +512,7 @@ const BWHY = { nonstop: ['Non-stop', 'er'], spam: ['Spam buys', 'wa'], tiny: ['T
 const BOTR = [['perDay', 'Transactions a day', 'more than', 'tx', 300, 1], ['toks', 'Different tokens bought a day', 'more than', 'tokens', 100, 1], ['avg', 'Average trade size', 'under', 'SOL', 0.01, 1], ['flip', 'Buy and sell the same token within', '', 'seconds', 10, 0]];
 async function drawBots() {
   const s = WS.summary, sel = WS.sel, why = WS.why || '';
-  let html = `<div class="bnote"><b>${fmt(s.bot || 0)} wallets flagged</b> — not watched and not in the feed${WS.share != null ? `<br><span class="mu">Bots made ${WS.share}% of all events in the last 24 h</span>` : ''}</div>
+  let html = `<div id="bscan"></div><div class="bnote"><b>${fmt(s.bot || 0)} wallets flagged</b> — not watched and not in the feed${WS.share != null ? `<br><span class="mu">Bots made ${WS.share}% of all events in the last 24 h</span>` : ''}</div>
    <div class="chips" id="bwhy">${[['', 'All flagged'], ['nonstop', 'Non-stop'], ['spam', 'Spam buys'], ['tiny', 'Tiny trades'], ['flip', 'Quick flips']].map(([k, l]) => `<span class="ch ${why === k ? 'on' : ''}" data-y="${k}">${l}</span>`).join('')}</div>
    <div class="row tap" id="brules" style="margin:4px -16px 0;padding:9px 16px"><div class="sq" style="background:#ff9f0a">${svg('rules')}</div><div class="rl"><div>Bot rules</div><div class="mu" id="brsum">Checked every 30 minutes</div></div><span class="chev">›</span></div>`;
   if (sel) html += `<div class="selbar"><input type="checkbox" class="ck" id="wsa" ${WS.rows.length && WS.rows.every(r => sel.has(r.wallet)) ? 'checked' : ''}><span style="flex:1">${sel.size} selected</span>
@@ -525,6 +529,7 @@ async function drawBots() {
   if (WS.total > WS.rows.length) html += `<button class="bt wide mt" id="wmore">Show ${Math.min(20, WS.total - WS.rows.length)} more · ${fmt(WS.total - WS.rows.length)} left</button>`;
   $('#wl').innerHTML = html;
   api('/api/owner/settings').then(j => { const R = botR(j.settings), on = BOTR.filter(x => R[x[0]].on).length, e = $('#brsum'); if (e) e.textContent = `${on} of ${BOTR.length} on · checked every 30 minutes`; }).catch(() => { });
+  scanCard();
   $('#bwhy').querySelectorAll('[data-y]').forEach(c => c.onclick = () => { buzz(5); WS.why = c.dataset.y; WS.shown = 10; loadW(); });
   $('#brules').onclick = () => botRulesSheet();
   const more = $('#wmore'); if (more) more.onclick = () => { WS.shown += 20; loadW(); };
@@ -537,6 +542,40 @@ async function drawBots() {
     $('#bkp').onclick = () => botAct([...sel], 'keep'); $('#bbk').onclick = () => botAct([...sel], 'back');
     $('#bdl').onclick = () => menu(null, [[`Delete ${sel.size} wallet${sel.size > 1 ? 's' : ''}`, () => botAct([...sel], 'delete'), true]], 'Deleted wallets are removed from your list');
   }
+}
+// Scan for bots: checks every watched wallet with Helius, works with live tracking off
+let SCAN = null, SETS = null; const kC = n => n >= 1000 ? Math.round(n / 1000) + 'K' : fmt(n);
+async function scanCard(st) {
+  const box = $('#bscan'); if (!box) return;
+  if (!SETS) { try { SETS = (await api('/api/owner/settings')).settings; } catch (e) { SETS = {}; } }
+  if (!st) { try { st = (await api('/api/owner/bots/scan')).scan; } catch (e) { box.innerHTML = ''; return; } }
+  SCAN = st; const el = $('#bscan'); if (!el) return;
+  const pct = st.total ? Math.min(100, Math.round(st.done / st.total * 100)) : 0;
+  if (st.on) el.innerHTML = `<div class="scd"><div class="row" style="border:0;padding:0"><b>Scanning…</b><span class="mu">${fmt(st.done || 0)} / ${fmt(st.total || 0)}</span></div>
+     <div class="sbar"><i style="width:${pct}%"></i></div><div class="mu">${fmt(st.found || 0)} bot${st.found === 1 ? '' : 's'} found so far · faster with this page open</div>
+     <button class="sln" id="scStop">Stop scan</button></div>`;
+  else if (st.started && st.ended && !st.deleted && !st.stopped && st.bots) el.innerHTML = `<div class="scd"><b>Scan done</b>
+     <div class="row"><span>Bots found</span><span style="color:var(--wa)">${fmt(st.bots)}</span></div><div class="row"><span>Normal traders</span><span>${fmt(st.ok || 0)}</span></div>
+     ${st.fail ? `<div class="row"><span>Couldn't check</span><span class="mu">${fmt(st.fail)}</span></div>` : ''}<div class="mu" style="margin-top:6px">Helius will watch ${fmt(st.watch)} wallets</div>
+     <button class="scta" id="scDel">Delete ${fmt(st.bots)} bots</button><button class="sln" id="scRev">Review list first</button></div>`;
+  else el.innerHTML = `<div class="scd"><b>Scan for bots</b><div class="mu" style="margin-top:4px">Checks ${fmt(st.todo)} wallets with Helius. Rule: more than ${fmt(botR(SETS).perDay.v)} tx a day.</div>
+     <div class="mu" style="margin-top:6px">${st.started && st.ended ? `Last scan ${ago(st.ended)}: ${fmt(st.found || 0)} found${st.deleted ? `, ${fmt(st.deleted)} deleted` : ''}${st.stopped ? ' (stopped)' : ''} · ` : ''}${st.err ? esc(st.err) + ' · ' : ''}Uses about ${kC(st.todo)}–${kC(st.todo * 10)} credits</div>
+     <button class="scta" id="scGo">Start scan</button></div>`;
+  const on = (id, f) => { const b = $('#' + id); if (b) b.onclick = f; };
+  on('scGo', e => act(e.target, async () => { const r = await api('/api/owner/bots/scan', { body: { action: 'start' } }); toast('Scan started'); scanCard(r.scan); }));
+  on('scStop', () => api('/api/owner/bots/scan', { body: { action: 'stop' } }).then(r => { scanCard(r.scan); loadW(); }).catch(e => toast(e.message)));
+  on('scDel', () => menu(null, [[`Delete ${fmt(st.bots)} bots`, async () => { try { const r = await api('/api/owner/bots/scan', { body: { action: 'delete' } }); toast(`${fmt(r.scan.deleted)} bots deleted`); loadW(); } catch (e) { toast(e.message); } }, true]], 'They are removed from your wallet list'));
+  on('scRev', () => { const c = $('#bwhy .ch[data-y="nonstop"]'); if (c) c.click(); });
+  if (st.on) scanLoop();
+}
+function scanLoop() {   // while the Bot tab is open each step checks ~100 wallets; the server cron keeps going when it's closed
+  if (scanLoop.t) return;
+  const tick = async () => { scanLoop.t = 0; if (!$('#bscan') || WS.kind !== 'bot' || !SCAN || !SCAN.on) return;
+    if (document.hidden) { scanLoop.t = setTimeout(tick, 4000); return; }
+    let st = null; try { st = (await api('/api/owner/bots/scan', { body: { action: 'step' } })).scan; } catch (e) { }
+    if (st) { const was = SCAN.found; if (!st.on || st.found !== was) { SCAN = st; loadW(); } else scanCard(st); }
+    if (st && st.on && !scanLoop.t) scanLoop.t = setTimeout(tick, 1500); };
+  scanLoop.t = setTimeout(tick, 1500);
 }
 async function botAct(ws, a) {
   try { const r = await api('/api/owner/wallets/bot', { body: { wallets: ws, action: a } });
@@ -1329,7 +1368,7 @@ function More() {
    <div class="sec">Account</div>
    <div class="cd" style="padding:2px 16px"><div class="row"><div class="sq" style="background:#5e5ce6;border-radius:50%">${esc((me.email || me.wallet || '?')[0].toUpperCase())}</div><div class="rl"><div>${esc(me.email || short(me.wallet))}</div><div class="mu">Owner</div></div></div>
     <div class="row tap" id="so" style="margin:0 -16px;padding:9px 16px;color:var(--er)"><div class="sq" style="background:#ff453a">${svg('out')}</div><span style="flex:1">Sign out</span></div></div>
-   <div class="mu3 center" style="margin-top:18px">Holder Scan owner · server v31</div>`;
+   <div class="mu3 center" style="margin-top:18px">Holder Scan owner · server v33</div>`;
   $('#so').onclick = signOut;
 }
 
