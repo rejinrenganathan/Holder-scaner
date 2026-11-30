@@ -408,6 +408,31 @@ const SORTS = { hot: 'Hot', new: 'Newest', vol: 'Volume', mc: 'Market cap', fees
 const SORT_SUB = { hot: 'KOL + smart + whole market', new: 'Newest coins first', vol: 'Highest volume first', mc: 'Biggest first', fees: 'Real fees paid, highest first' };
 function clearOne(k) { const d = HF0(); HF[k] = d[k]; saveHF(); }
 function saveHF() { try { localStorage.setItem(HFK, JSON.stringify(HF)); } catch (e) { } clearTimeout(saveHF.t); if (me) saveHF.t = setTimeout(() => api('/api/prefs', { body: { prefs: { hot: HF } } }).catch(() => { }), 800); }
+// ---------- New tab: newest coins, only Market cap + Volume (1h) — its own saved filters ----------
+const NFK = 'sh_newf', NF0 = () => ({ ...HF0(), sort: 'new' });
+let NF = (() => { try { const o = JSON.parse(localStorage.getItem(NFK) || '{}') || {}; return { ...NF0(), mc: o.mc || null, vol: o.vol || null }; } catch (e) { return NF0(); } })();
+let HMODE = 'hot';   // which filters the sheet is editing
+function saveNF() { try { localStorage.setItem(NFK, JSON.stringify({ mc: NF.mc, vol: NF.vol })); } catch (e) { } }
+const withF = (o, fn) => { const k = HF; HF = o; try { return fn(); } finally { HF = k; } };
+const newQuery = (extra = '', o = NF) => `/api/feed?tab=new&f=${encodeURIComponent(JSON.stringify({ mc: o.mc, vol: o.vol }))}${extra}`;
+async function NewFeed(quiet) {
+  if (!quiet || !$('#fl')) {
+    const L = withF(NF, () => activeList()).filter(x => x[0] === 'mc' || x[0] === 'vol');
+    $('#fwin').className = 'hwin';
+    $('#fwin').innerHTML = `<button class="hfb" id="nfb" aria-label="Filters">${FILT_ICO}<span class="hdot ${L.length ? 'ok' : 'off'}"></span></button>` + (L.length ? L.map(([k, l]) => `<span class="ch nfc" style="flex:none" data-k="${k}">${esc(l.replace('Volume', 'Vol'))}</span>`).join('') : '<span class="ch nfc" style="flex:none">Newest first</span>');
+    $('#nfb').onclick = () => hotSheet('new'); $('#fwin').querySelectorAll('.nfc').forEach(c => c.onclick = () => hotSheet('new'));
+    $('#fnote').style.display = 'none';
+  }
+  let j; try { j = await api(newQuery()); } catch (e) { return feedFail(e, Feed); }
+  liveDot(true); devCount(j.devNew);
+  if (tab !== 'feed' || FS.tab !== 'new' || !$('#fl')) return;
+  for (const t of j.tokens) META.set(t.mint, { t: Date.now(), d: { sym: t.sym, name: t.name, img: t.img, mc: t.mc, liq: t.liq, ch1: t.ch1, ch5: t.pc && t.pc['5m'], ch24: t.pc && t.pc['24h'], age: t.created ? t.created * 1000 : null, url: t.url || null, pair: t.pair || null } });
+  if (!j.tokens.length) { if (j.hid && j.hid.n) hotEmpty(j, 'new'); else emptyC(j.waiting ? 'Loading tokens' : 'No new coins yet', j.waiting ? 'They show up in a few seconds' : 'New launches show up here within a minute'); return autoRefresh(Feed); }
+  const fake = j.locked ? Array.from({ length: Math.min(4, j.locked) }, (_, i) => `<div class="tk"><div class="av">??</div><div class="tm"><div class="t1">$LOCKED${i + 1}</div><div class="t2">New coin</div></div><div class="tr"><div class="t1">$42K</div></div></div>`).join('') : '';
+  $('#fl').innerHTML = `<div class="tl">${j.tokens.map(hotRow).join('')}</div>` + (j.locked ? `<div class="lockwrap"><div class="cd blur" style="padding:2px 16px">${fake}</div><div class="unlock">${lockCard(j.locked, 'tokens')}</div></div>` : '');
+  bindRows($('#fl'));
+  autoRefresh(Feed);
+}
 const hotQuery = (extra = '') => `/api/feed?tab=hot&win=${FS.win}&f=${encodeURIComponent(JSON.stringify(HF))}${extra}`;
 
 async function HotFeed(quiet) {
@@ -451,6 +476,7 @@ const ICO = {
   shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>', x: '<path d="M4 4l16 16M20 4L4 20"/>', web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/>',
   tg: '<path d="M21 4L3 11l6 2 2 6 3-4 5 4z"/>', brain: '<path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 0V4.5A2.5 2.5 0 0 0 9 4zM15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 0"/>',
   kcrown: '<path d="M3 17l2-10 4.5 4L12 5l2.5 6L19 7l2 10z"/>', chev: '<path d="M9 5l7 7-7 7"/>',
+  spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/>',
   flame: '<path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-4 2.5-5 .3 1.6 1.2 2.6 2.2 3C11 8.5 11 5.5 12 3z"/>', bolt: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>', user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.5 4.4-7 8-7s7 2.5 8 7"/>',
   trophy: '<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 21h8M9 17h6"/>', cluster: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7.5l2.8 8M16 7.5l-2.8 8M8.5 6h7"/>',
   sort: '<path d="M7 4v16M4 7l3-3 3 3M17 20V4M14 17l3 3 3-3"/>', info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/>', coins: '<ellipse cx="9" cy="7" rx="6" ry="3"/><path d="M3 7v5c0 1.7 2.7 3 6 3s6-1.3 6-3V7M9 15v2c0 1.7 2.7 3 6 3s6-1.3 6-3v-5c0-1.7-2.7-3-6-3"/>'
@@ -581,7 +607,7 @@ const INFO = {
 };
 const SOCS = [['x', 'X', '#000', '𝕏'], ['web', 'Website', '#0a84ff', 'W'], ['ig', 'Instagram', '#d4537e', 'IG'], ['tt', 'TikTok', '#2c2c2e', 'TT'], ['tg', 'Telegram', '#378add', 'TG']];
 const proToast = () => { toast('That filter is part of a plan'); };
-function proOK(k) { return isPro() || FREE_F.has(k); }
+function proOK(k) { return isPro() || FREE_F.has(k) || (HMODE === 'new' && (k === 'mc' || k === 'vol')); }
 const lockIco = k => proOK(k) ? '' : ' 🔒';
 const rangeTxt = (k, r) => !r ? 'Any' : r.min != null && r.max != null ? `${fmtR(k, r.min)} – ${fmtR(k, r.max)}` : r.min != null ? fmtR(k, r.min) + '+' : 'Max ' + fmtR(k, r.max);
 const valTxt = k => {
@@ -600,15 +626,16 @@ const grp = (title, info, rows) => `<div class="ih"><span>${title}</span>${info 
 const rowV = (k, label, off) => `<div class="ir tap${off ? ' dim' : ''}" data-row="${k}" data-pick="${k}"><span>${label}${lockIco(k)}</span><span class="iv ${isSet(k) ? 'on' : ''}">${solH(valTxt(k))} <i>${CHEV}</i></span></div>`;
 const rowS = (label, on, attr, lead) => `<div class="ir"><span class="il">${lead || ''}${label}</span><button class="tg ${on ? 'on' : ''}" ${attr} aria-label="${esc(label)}"></button></div>`;
 function activeCount(o) { const d = HF0(), ne = k => JSON.stringify(o[k]) !== JSON.stringify(d[k]); return ['b', 'stage', 'lpOff', 'age', 'minsol', 'hold', 'lastb', 'pc', ...Object.keys(RANGES), 'soc', 'paid', 'boost', 'ads'].filter(k => k !== 'age' || true).filter((k, i, a) => a.indexOf(k) === i).filter(ne).length; }
-function hotSheet() {
-  HD = JSON.parse(JSON.stringify(HF)); HP = null; HT = HT || 'lp'; if (!SORTS_OK(HD.sort)) HD.sort = 'hot';
-  sheet(`<div class="ihd"><button class="lkb" id="hreset">Reset</button><div class="iht">Filters</div><button class="lkb b" id="hdone">Done</button></div>
+function hotSheet(mode) {
+  HMODE = mode === 'new' ? 'new' : 'hot'; const NEW = HMODE === 'new';
+  HD = JSON.parse(JSON.stringify(NEW ? NF : HF)); HP = null; HT = HT || 'lp'; if (!NEW && !SORTS_OK(HD.sort)) HD.sort = 'hot';
+  sheet(`<div class="ihd"><button class="lkb" id="hreset">Reset</button><div class="iht">${NEW ? 'New filters' : 'Filters'}</div><button class="lkb b" id="hdone">Done</button></div>
    <div id="hmain"><div class="ig" style="margin-top:12px"><div class="ir tap" id="hsort"><span class="il"><span style="color:var(--tx3)">⇅</span> Sort by</span><span class="iv on" id="hsv"></span></div></div>
    <div class="chips" id="htabs" style="margin:12px 0 0"></div></div><div id="hbody" style="min-height:300px;padding-bottom:8px"></div>
    <div class="ift"><button class="bt bp wide" id="hshow">Show tokens</button></div>`, bg => {
-    bg.querySelector('#hreset').onclick = () => { if (!activeCount(HD) && HD.sort === 'hot') return; actionSheet(`Turn off ${activeCount(HD) ? 'all ' + activeCount(HD) + ' filters' : 'the sort'} and go back to Hot?`, 'Reset filters', () => { HD = HF0(); HP = null; drawH(); }); };
+    bg.querySelector('#hreset').onclick = () => { if (NEW) { if (!HD.mc && !HD.vol) return; HD = NF0(); return drawH(); } if (!activeCount(HD) && HD.sort === 'hot') return; actionSheet(`Turn off ${activeCount(HD) ? 'all ' + activeCount(HD) + ' filters' : 'the sort'} and go back to Hot?`, 'Reset filters', () => { HD = HF0(); HP = null; drawH(); }); };
     bg.querySelector('#hsort').onclick = () => { if (!isPro()) return proToast(); sortMenu(); };
-    const go = () => { HF = HD; saveHF(); closeSheet(); Feed(); };
+    const go = () => { if (NEW) { NF = { ...NF0(), mc: HD.mc, vol: HD.vol }; saveNF(); } else { HF = HD; saveHF(); } closeSheet(); Feed(); };
     bg.querySelector('#hshow').onclick = () => { if (bg.querySelector('#hshow').classList.contains('off')) return countH(); go(); }; bg.querySelector('#hdone').onclick = go;
     drawH();
   });
@@ -622,7 +649,7 @@ function drawH() {
   const body = $('#hbody'); if (!body) return;
   const n = activeCount(HD), rs = $('#hreset'); if (rs) rs.classList.toggle('dis', !n && HD.sort === 'hot');
   $('#hsv').innerHTML = `${esc(SORTS[HD.sort])}${isPro() ? '' : ' 🔒'} <span style="color:var(--tx3)">⌄</span>`;
-  $('#hmain').style.display = HP ? 'none' : '';
+  $('#hmain').style.display = HP || HMODE === 'new' ? 'none' : '';
   const TB = [['lp', 'Launchpads'], ['basic', 'Basics'], ['audit', 'Audit'], ['ind', 'Indicators'], ['soc', 'Social']];
   $('#htabs').innerHTML = TB.map(([k, l]) => { const c = tabCount(k); return `<span class="ch ${HT === k ? 'on' : ''}" data-t="${k}">${l}${c ? ` <span class="tcn">${c}</span>` : ''}</span>`; }).join('');
   $('#htabs').querySelectorAll('[data-t]').forEach(c => c.onclick = () => { HT = c.dataset.t; drawH(); });
@@ -640,6 +667,7 @@ function drawH() {
   else if (HT === 'ind') h = grp('MARKET', 'market', ['mc', 'vol', 'fee', 'hld'].map(k => rowV(k, RANGES[k][0])).join('')) + grp('TRADING', 'trading', ['btx', 'stx', 'ubr', 'bsr'].map(k => rowV(k, RANGES[k][0])).join(''));
   else if (HT === 'soc') h = grp('MUST HAVE', 'social', SOCS.map(([k, l, c, t]) => rowS(l + lockIco('soc'), HD.soc.includes(k), `data-soc="${k}"`, `<span class="sic" style="background:${c}">${t}</span>`)).join(''))
     + grp('DEXSCREENER', 'dex', rowS('DEX paid' + lockIco('paid'), HD.paid, 'data-flag="paid"') + rowS('Boosted' + lockIco('boost'), HD.boost, 'data-flag="boost"') + rowS('Ads' + lockIco('ads'), HD.ads, 'data-flag="ads"'));
+  if (HMODE === 'new') { h = grp('MARKET', 'market', ['mc', 'vol'].map(k => rowV(k, k === 'vol' ? 'Volume · 1h' : RANGES[k][0])).join('')); if (rs) rs.classList.toggle('dis', !HD.mc && !HD.vol); }
   body.innerHTML = h;
   const gate = (k, fn) => () => { if (!proOK(k)) return proToast(); buzz(6); fn(); drawH(); };
   const back = $('#hback'); if (back) back.onclick = () => { HP = null; drawH(); };
@@ -727,7 +755,7 @@ function picker(k) {
 }
 function countH() {
   const b = $('#hshow'); if (!b) return; clearTimeout(countH.t); b.textContent = 'Counting…'; b.className = 'bt bp wide'; const run = (countH.run = (countH.run || 0) + 1);
-  countH.t = setTimeout(async () => { const keep = HF; HF = HD; const q = hotQuery('&dry=1'); HF = keep;
+  countH.t = setTimeout(async () => { const keep = HF; HF = HD; const q = HMODE === 'new' ? newQuery('&dry=1', HD) : hotQuery('&dry=1'); HF = keep;
     let j = null; try { j = await api(q); } catch (e) { }
     const el = $('#hshow'); if (!el || run !== countH.run) return;
     if (!j) { el.textContent = 'Offline · tap to retry'; el.classList.add('off'); }
@@ -737,7 +765,7 @@ function countH() {
 async function loadHotPrefs() { if (!me) return; try { const j = await api('/api/prefs'); if (j.prefs && j.prefs.hot) { HF = normB({ ...HF0(), ...j.prefs.hot }); if (!SORTS_OK(HF.sort)) HF.sort = 'hot'; HF.lpOff = (HF.lpOff || []).filter(x => typeof x === 'string'); localStorage.setItem(HFK, JSON.stringify(HF)); } } catch (e) { } }
 
 // ---------- Feed ----------
-const FS = { tab: 'hot', win: 3600 };
+const FS = { tab: 'new', win: 3600 };
 const winLab = w => (HOT_WIN.find(x => x[0] === w) || [0, Math.round(w / 60) + 'm'])[1];
 // minimal empty screen: title, one line, optional white button, optional quiet link
 function emptyC(title, sub, cta, link) {
@@ -752,17 +780,17 @@ function feedFail(e, fn) {
   autoRefresh(fn);
 }
 // Hot feed with nothing to show
-function hotEmpty(j) {
-  const h = j.hid, D = j.diag || {};
+function hotEmpty(j, mode) {
+  const h = j.hid, D = j.diag || {}, NEW = mode === 'new', O = NEW ? NF : HF, save = () => NEW ? saveNF() : saveHF();
   if (h && h.n) {
-    const k = h.k, R = RANGES[k], lab = (activeList().find(x => x[0] === k) || [])[1] || 'Your filters', N = n => `${fmt(n)} token${n === 1 ? '' : 's'}`;
+    const k = h.k, R = RANGES[k], lab = (withF(O, () => activeList()).find(x => x[0] === k) || [])[1] || 'Your filters', N = n => `${fmt(n)} token${n === 1 ? '' : 's'}`;
     const sub = h.miss && h.miss === h.n ? `${N(h.n)} have no ${R ? R[0].toLowerCase() : 'data for ' + lab.toLowerCase()} yet` : `${lab} hides ${N(h.n)}`;
-    let cta = ['Edit filters', () => hotSheet()];
+    let cta = ['Edit filters', () => hotSheet(mode)];
     if (h.sug && R && h.sug.n > 0) {
-      const sg = h.sug, set = () => { const r = { ...(HF[k] || {}) }; if (sg.side === 'min') r.min = sg.v; else r.max = sg.v; HF[k] = r.min == null && r.max == null ? null : r; saveHF(); toast(sg.v == null ? R[0] + ' filter off' : R[0] + ' updated'); Feed(); };
+      const sg = h.sug, set = () => { const r = { ...(O[k] || {}) }; if (sg.side === 'min') r.min = sg.v; else r.max = sg.v; O[k] = r.min == null && r.max == null ? null : r; save(); toast(sg.v == null ? R[0] + ' filter off' : R[0] + ' updated'); Feed(); };
       cta = [sg.v == null ? `Show ${fmt(sg.n)} without ${R[0].toLowerCase()} filter` : sg.side === 'min' ? `Show ${fmt(sg.n)} at ${fmtR(k, sg.v)}+` : `Show ${fmt(sg.n)} at ≤ ${fmtR(k, sg.v)}`, set];
     }
-    return emptyC('No matches', sub, cta, ['Reset filters', () => actionSheet(`Turn off all ${activeCount(HF) || ''} filters?`.replace('  ', ' '), 'Reset filters', () => { const b = HF.b, srt = HF.sort; HF = HF0(); HF.b = b; HF.sort = srt; saveHF(); Feed(); })]);
+    return emptyC('No matches', sub, cta, ['Reset filters', () => actionSheet(`Turn off all ${activeCount(O) || ''} filters?`.replace('  ', ' '), 'Reset filters', () => { if (NEW) { NF = NF0(); saveNF(); } else { const b = HF.b, srt = HF.sort; HF = HF0(); HF.b = b; HF.sort = srt; saveHF(); } Feed(); })]);
   }
   if (j.waiting) return emptyC('Loading tokens', 'They show up in a few seconds');
   if (!D.checked) return emptyC('Quiet right now', j.mode === 'all' ? 'No token list yet · try again in a minute' : `No KOL or smart buys in ${winLab(FS.win)}`, null, moreTime());
@@ -770,7 +798,7 @@ function hotEmpty(j) {
 }
 async function Feed(quiet) {
   const devOn = !!(SITE && SITE.dev ? SITE.dev.tab : true) || !!(me && me.isAdmin);
-  const tabs = [['hot', 'Hot', 'flame'], ['kol', 'KOL', 'kcrown'], ['smart', 'Smart', 'brain'], ...(devOn ? [['dev', 'Dev', 'chef']] : []), ['spikes', 'Spikes', 'bolt']].concat(me ? [['mine', 'Mine', 'user']] : []);
+  const tabs = [['new', 'New', 'spark'], ['hot', 'Hot', 'flame'], ['kol', 'KOL', 'kcrown'], ['smart', 'Smart', 'brain'], ...(devOn ? [['dev', 'Dev', 'chef']] : []), ['spikes', 'Spikes', 'bolt']].concat(me ? [['mine', 'Mine', 'user']] : []);
   if ((!me && FS.tab === 'mine') || (!devOn && FS.tab === 'dev')) FS.tab = 'hot';
   if (!quiet || !$('#fl')) {
     $('#app').innerHTML = header('Feed').replace('<h1>Feed</h1>', `<div style="display:flex;align-items:center;gap:10px"><h1>Feed</h1><span class="lvp" id="flive"><span></span>Live</span></div>`) +
@@ -779,6 +807,7 @@ async function Feed(quiet) {
     liveDot(LIVE_OK); $('#flive').onclick = () => { if (!LIVE_OK) { buzz(5); Feed(true); } };
     const on = $('#fseg .on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
     $('#fseg').querySelectorAll('button').forEach(b => b.onclick = () => { buzz(5); FS.tab = b.dataset.k; Feed(); });
+    if (FS.tab === 'new') return NewFeed(false);
     if (FS.tab === 'hot') return HotFeed(false).then(() => {});
     if (['kol', 'smart', 'mine', 'dev'].includes(FS.tab)) return TabFeed(false);
     if ([3600, 14400, 43200, 86400].indexOf(FS.win) < 0) FS.win = 14400;
@@ -786,6 +815,7 @@ async function Feed(quiet) {
     $('#fwin').innerHTML = FS.tab === 'spikes' ? '<span class="ch on">Last 15 min</span>' : [[3600, '1h'], [14400, '4h'], [43200, '12h'], [86400, '24h']].map(([w, l]) => `<span class="ch ${FS.win === w ? 'on' : ''}" data-w="${w}">${l}</span>`).join('');
     $('#fwin').querySelectorAll('[data-w]').forEach(c => c.onclick = () => { FS.win = +c.dataset.w; Feed(); });
   }
+  if (FS.tab === 'new') return NewFeed(true);
   if (FS.tab === 'hot') return HotFeed(true);
   if (['kol', 'smart', 'mine', 'dev'].includes(FS.tab)) return TabFeed(true);
   if (FS.tab === 'spikes') return SpikeFeed();

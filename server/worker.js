@@ -9,7 +9,7 @@
 // the plan price to the payment wallet with that key attached. The server finds the transfer by the key on Helius, checks recipient,
 // exact amount, confirmation and that the signature was never used before, then turns the plan on. A cron re-checks every 5 minutes.
 
-const API_V = 34;
+const API_V = 35;
 // Owner wallet(s) — always allowed into the dashboard. More owners can be added in Site control.
 const OWNER_WALLETS = 'CZQkA9JszBPP7x2LescrtZwh1LGoxZwnW68wLbdFPz93';
 // Sites allowed to call this API from a browser
@@ -802,13 +802,17 @@ async function trackedRows(env, t, win, minBuy, uid, follow) {
 }
 async function hotFeed(req, env, s, u, full, later, q, spikes) {
   const DB = env.DB, t = now(), uid = u ? u.id : -1, follow = !u || u.follow !== 0;
-  const RU = rulesOf(s), rh = spikes ? RU.spk : RU.hot, LPS = await lpState(env, s);
-  const win = spikes ? Math.max(60, (R(RU.spk, 'win') || 15) * 60) : [300, 900, 3600, 14400, 86400].includes(+q.get('win')) ? +q.get('win') : 3600;
+  // New tab: newest market coins, only Market cap + Volume (1h) filters for everyone; safety + launchpad switches still apply, Hot's quality rules don't
+  const isNew = !spikes && q.get('tab') === 'new';
+  const RU = rulesOf(s), rh = spikes ? RU.spk : isNew ? {} : RU.hot, LPS = await lpState(env, s);
+  const win = spikes ? Math.max(60, (R(RU.spk, 'win') || 15) * 60) : isNew ? 3600 : [300, 900, 3600, 14400, 86400].includes(+q.get('win')) ? +q.get('win') : 3600;
   // KOL / Smart / Mine tabs: only that kind of wallet, site rules only (your Hot filters are not used here)
   const only = !spikes && ['kol', 'smart', 'mine', 'dev'].includes(q.get('tab')) ? q.get('tab') : null, DV = RU.dev;
-  const f = spikes || only ? parseFilters(JSON.stringify({ b: { all: false, kol: only !== 'smart', smart: only !== 'kol' } }), full) : parseFilters(q.get('f'), full);
+  const f = spikes || only ? parseFilters(JSON.stringify({ b: { all: false, kol: only !== 'smart', smart: only !== 'kol' } }), full)
+    : isNew ? (() => { let r = {}; try { r = JSON.parse(q.get('f') || '{}') || {}; } catch (e) { } const o = parseFilters('{}', true); o.mc = range(r.mc, 1e13); o.vol = range(r.vol, 1e13); o.sort = 'new'; return o; })()
+    : parseFilters(q.get('f'), full);
   // Buyers: All = whole market + every KOL and smart wallet coin, ranked equally. Otherwise KOL / Smart / both.
-  const ALL = !spikes && f.b.all, tOnly = f.b.kol || f.b.smart;
+  const ALL = !spikes && !isNew && f.b.all, tOnly = !isNew && (f.b.kol || f.b.smart);
   const tracked = ALL || tOnly, FREE = Math.max(1, +s.free_tokens || 4);
   const minBuy = only === 'dev' ? R(DV, 'minBuySol') || 0 : R(rh, 'minBuySol') || 0;
   const devIn = !spikes && !only && DV.inHot.on && (ALL || (f.b.kol && f.b.smart));   // Hot: tracked devs count like KOL / smart (owner switch)
@@ -935,7 +939,7 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
   const count = pass.length, vis = full ? pass.slice(0, 60) : pass.slice(0, FREE);
   const plan = u ? (isOwner(u, s) ? 'owner' : planActive(u) ? u.plan : 'free') : 'guest';
   const devNew = DV.tab.on && follow ? ((await DB.prepare("SELECT COUNT(*) n FROM dev_launch l JOIN site_wallets sw ON sw.wallet = l.wallet AND sw.kind = 'dev' AND sw.hidden = 0 WHERE l.ts > ?").bind(t - 3600).first()) || {}).n || 0 : 0;
-  return json(req, { ok: true, devNew, tab: spikes ? 'spikes' : only || 'hot', ks, spk: spikes ? { min: Math.round(win / 60), buys: R(RU.spk, 'buys') || 1, market: !!RU.spk.market.on } : undefined, win, plan, mode: ALL ? 'all' : 'tracked', limit: full ? null : FREE, count, tokens: q.get('dry') ? [] : vis, locked: count - vis.length, waiting, filters: f, diag: D, hid });
+  return json(req, { ok: true, devNew, tab: spikes ? 'spikes' : isNew ? 'new' : only || 'hot', ks, spk: spikes ? { min: Math.round(win / 60), buys: R(RU.spk, 'buys') || 1, market: !!RU.spk.market.on } : undefined, win, plan, mode: ALL ? 'all' : 'tracked', limit: full ? null : FREE, count, tokens: q.get('dry') ? [] : vis, locked: count - vis.length, waiting, filters: f, diag: D, hid });
 }
 // which filter hides the most coins, and one value for it that brings coins back (only coins that fail just that filter count, so the number is exact)
 const sig2 = (x, up) => { if (!(x > 0)) return 0; const p = Math.pow(10, Math.floor(Math.log10(x)) - 1); return Number(((up ? Math.ceil(x / p) : Math.floor(x / p)) * p).toPrecision(12)); };
@@ -1179,7 +1183,7 @@ async function publicApi(req, env, path, s, u, full, later) {
   const scope = follow ? '' : ' AND uw.wallet IS NOT NULL';   // "follow site KOLs" off → only the user's own wallets
 
   if (path === '/api/feed' && q.get('tab') === 'dev' && !rulesOf(s).dev.tab.on && !(u && isOwner(u, s))) return json(req, { ok: true, tab: 'dev', off: true, tokens: [], locked: 0 });
-  if (path === '/api/feed' && ['hot', 'spikes', 'kol', 'smart', 'mine', 'dev'].includes(q.get('tab')) && (q.get('tab') !== 'mine' || u)) return hotFeed(req, env, s, u, full, later, q, q.get('tab') === 'spikes');
+  if (path === '/api/feed' && ['new', 'hot', 'spikes', 'kol', 'smart', 'mine', 'dev'].includes(q.get('tab')) && (q.get('tab') !== 'mine' || u)) return hotFeed(req, env, s, u, full, later, q, q.get('tab') === 'spikes');
   if (path === '/api/feed') {
     const tab = ['hot', 'kol', 'smart', 'spikes', 'mine'].includes(q.get('tab')) ? q.get('tab') : 'hot';
     const win = tab === 'spikes' ? 900 : Math.min(86400, Math.max(900, +q.get('win') || 14400));
