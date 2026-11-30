@@ -196,7 +196,7 @@ a{color:var(--acc)}
 .srp{font-size:11px;font-weight:600;border-radius:7px;padding:1px 6px;margin-left:4px;vertical-align:1px}.srv{text-align:right;display:flex;flex-direction:column;gap:2px;flex:none}.srv b{font-size:15px;font-weight:600}.srv .mu{font-size:12px}
 .srp.mg{background:rgba(255,214,10,.16);color:#ffd60a}.srp.bd{background:rgba(48,209,88,.16);color:#30d158}.srch2{margin:12px 0 8px}.srch2 .ch{cursor:pointer}
 .srp.k{background:rgba(255,214,10,.16);color:#ffd60a}.srp.s{background:rgba(10,132,255,.16);color:#0a84ff}.srp.d{background:rgba(48,209,88,.16);color:#30d158}.srp.m{background:rgba(191,90,242,.16);color:#bf5af2}
-#fwin{max-width:100%;overflow:hidden}body{overflow-x:hidden}
+#fwin{max-width:100%;overflow:hidden}.nstg{flex:none;border:0;border-radius:15px;padding:7px 12px;font:inherit;font-size:13px;font-weight:500;background:var(--card);color:var(--tx2);cursor:pointer}.nstg.on{background:#fff;color:#000}body{overflow-x:hidden}
 .chatc,.chatc .ic{color:#0a84ff!important}.nxend{text-align:center;color:var(--tx2);font-size:13px;padding:18px 0 8px;cursor:pointer}
 .nxf{display:flex;background:#2c2c2e;border-radius:12px}.nxf label{flex:1;padding:9px 13px;display:block}.nxf label+label{border-left:.5px solid #3a3a3c}.nxf small{display:block;font-size:11px;color:var(--tx2)}
 .nxf input{width:100%;background:none;border:0;color:#fff;font-size:18px;padding:2px 0;outline:none}.nxc .ch{cursor:pointer}
@@ -503,7 +503,6 @@ const nxRT = (k, r) => !r ? 'Any' : (r.min != null && r.max != null ? nxF(k, r.m
 const nxAgeT = r => !r || (r.min == null && r.max == null) ? 'Up to 4 days' : r.min != null && r.max != null ? fDur(r.min) + ' – ' + fDur(r.max) : r.max != null ? 'Up to ' + fDur(r.max) : fDur(r.min) + ' – 4d';
 function nxActive(o) {   // [key, short label] for every filter that's on
   const L = [], d = NX0();
-  if (o.stage !== 'both') L.push(['stage', o.stage === 'mig' ? 'Migrated' : 'Bonding']);
   if (o.age) L.push(['age', 'Age ' + nxAgeT(o.age).replace('Up to ', '≤ ')]);
   for (const k of ['mc', 'liq', 'hld', 'fee', 'curve', 'top', 'dev', 'snp', 'bun', 'ins', 'chat']) if (o[k] && !(k === 'curve' && o.stage === 'mig')) L.push([k, NXR[k][0].replace('Total holders', 'Holders').replace('Top 10 holders', 'Top 10') + ' ' + nxRT(k, o[k])]);
   if (o.vol) L.push(['vol', `Vol ${o.vol.tf} ${nxRT('vol', o.vol)}`]);
@@ -523,9 +522,16 @@ async function NewFeed(quiet) {
   if (!quiet || !$('#fl')) {
     const L = nxActive(NX);
     $('#fwin').className = 'hwin';
-    $('#fwin').innerHTML = `<button class="hfb" id="nfb" aria-label="Filters${L.length ? ' · ' + L.length + ' on' : ''}">${FILT_ICO}${L.length ? '<span class="hdot ok"></span>' : ''}</button>`;   // one green dot when filters are on — no chips (they pushed the page sideways)
+    const bOn = NX.stage !== 'mig', mOn = NX.stage !== 'bond';
+    $('#fwin').innerHTML = `<button class="hfb" id="nfb" aria-label="Filters${L.length ? ' · ' + L.length + ' on' : ''}">${FILT_ICO}${L.length ? '<span class="hdot ok"></span>' : ''}</button>`   // one green dot when filters are on
+      + `<button class="nstg${bOn ? ' on' : ''}" data-nst="bond">Bonding</button><button class="nstg${mOn ? ' on' : ''}" data-nst="mig">Migrated</button>`;
     $('#nfb').onclick = () => newSheet();
-    const fn = $('#fnote'); fn.style.cssText = 'margin:0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'; $('#fwin').append(fn);   // note sits beside the filter button — one row, less gap
+    $('#fwin').querySelectorAll('[data-nst]').forEach(c => c.onclick = () => {   // both on = all coins; at least one stays on
+      let b = NX.stage !== 'mig', m = NX.stage !== 'bond';
+      if (c.dataset.nst === 'bond') { if (b && !m) return buzz(3); b = !b; } else { if (m && !b) return buzz(3); m = !m; }
+      buzz(5); NX.stage = b && m ? 'both' : b ? 'bond' : 'mig'; if (NX.stage === 'mig') NX.curve = null; saveNX(); Feed();
+    });
+    const fn = $('#fnote'); fn.style.cssText = 'margin:0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'; $('#fwin').append(fn); fn.style.textAlign = 'right';   // note sits beside the filter button — one row, less gap
   }
   let j; try { j = await api(nxQuery(NX)); } catch (e) { return feedFail(e, Feed); }
   liveDot(true); devCount(j.devNew);
@@ -542,7 +548,7 @@ async function NewFeed(quiet) {
 }
 function nxNote(j) {
   const n = $('#fnote'); if (!n) return;
-  n.innerHTML = `<span class="mu">${j.total != null && !nxPost(NX) ? fmt(j.total) + ' coins · ' : ''}last ${fDur(j.maxAge || 345600)} · ${NX_SORT[NX.sort].toLowerCase()} first</span>`;
+  n.innerHTML = `<span class="mu">${fDur(j.maxAge || 345600)} · ${NX_SORT[NX.sort].toLowerCase()}</span>`;
 }
 const nxPost = o => o.stage === 'bond' || o.soc.length || o.pc || o.paid || o.boost || o.ads || o.lpOff.length;   // checks done after the search → total isn't exact
 function nxDraw() {
@@ -551,7 +557,7 @@ function nxDraw() {
   const fake = j.locked ? Array.from({ length: Math.min(4, j.locked) }, (_, i) => `<div class="tk"><div class="av">??</div><div class="tm"><div class="t1">$LOCKED${i + 1}</div><div class="t2">New coin</div></div><div class="tr"><div class="t1">$42K</div></div></div>`).join('') : '';
   const deeper = (j.maxAge || 345600) < 864000 ? `<button class="lkb b" id="nxdeep" style="display:block;margin:10px auto 0">Look back 10 days</button>` : '';
   const end = j.locked ? '' : NS.next ? `<div class="nxend" id="nxmore"><span class="spin"></span>${NS.checkedTo ? ' Checked back to ' + ago(NS.checkedTo) : ''}</div>` : `<div class="nxend">That's all from the last ${fDur(j.maxAge || 345600)}${deeper}</div>`;
-  $('#fl').innerHTML = `<div class="tl">${rows.map(hotRow).join('')}</div>` + end + (j.locked ? `<div class="lockwrap"><div class="cd blur" style="padding:2px 16px">${fake}</div><div class="unlock">${lockCard(j.locked, 'tokens')}</div></div>` : '');
+  $('#fl').innerHTML = `<div class="tl">${rows.map(t => hotRow({ ...t, migTag: true })).join('')}</div>` + end + (j.locked ? `<div class="lockwrap"><div class="cd blur" style="padding:2px 16px">${fake}</div><div class="unlock">${lockCard(j.locked, 'tokens')}</div></div>` : '');
   bindRows($('#fl'));
   const dp = $('#nxdeep'); if (dp) dp.onclick = () => { buzz(6); NX.age = { min: NX.age ? NX.age.min : null, max: 864000 }; saveNX(); Feed(); };
   const m = $('#nxmore'); if (m && 'IntersectionObserver' in window) { const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); nxMore(); } }, { rootMargin: '400px' }); io.observe(m); }
@@ -583,7 +589,7 @@ const nxLock = k => nxOK(k) ? '' : ' 🔒';
 function nxDrawS() {
   const body = $('#nbody'); if (!body) return;
   $('#nsv').innerHTML = `${esc(NX_SORT[ND.sort])} <span style="color:var(--tx3)">⌄</span>`;
-  const cnt = { lp: ['stage', 'lpOff', 'mkt', 'quote', 'curve'], mkt: ['age', 'mc', 'vol', 'liq', 'hld', 'fee'], aud: ['top', 'dev', 'snp', 'bun', 'ins'], pro: ['paid', 'boost', 'ads', 'soc', 'img', 'chat'], pr: ['pc'] };
+  const cnt = { lp: ['lpOff', 'mkt', 'quote', 'curve'], mkt: ['age', 'mc', 'vol', 'liq', 'hld', 'fee'], aud: ['top', 'dev', 'snp', 'bun', 'ins'], pro: ['paid', 'boost', 'ads', 'soc', 'img', 'chat'], pr: ['pc'] };
   const on = new Set(nxActive(ND).map(x => x[0]));
   $('#ntabs').innerHTML = [['lp', 'Launchpads'], ['mkt', 'Market'], ['aud', 'Audit'], ['pro', 'Promotion & social'], ['pr', 'Price']].map(([k, l]) => { const c = cnt[k].filter(x => on.has(x)).length; return `<span class="ch ${NT === k ? 'on' : ''}" data-t="${k}">${l}${c ? ` <span class="tcn">${c}</span>` : ''}</span>`; }).join('');
   $('#ntabs').querySelectorAll('[data-t]').forEach(c => c.onclick = () => { NT = c.dataset.t; nxDrawS(); });
@@ -591,9 +597,8 @@ function nxDrawS() {
   const sw = (k, label, onv, attr) => `<div class="ir"><span class="il">${label}${nxLock(k)}</span><button class="tg ${onv ? 'on' : ''}" ${attr} aria-label="${esc(label)}"></button></div>`;
   const G = (t, rows, note) => `<div class="ih"><span>${t}</span></div><div class="ig">${rows}</div>${note ? `<div class="mu" style="margin:6px 4px 0;font-size:12px">${note}</div>` : ''}`;
   const L = LPSf().length; let h = '';
-  if (NT === 'lp') h = `<div class="ih"><span>STAGE</span></div><div class="iseg">${[['both', 'Both'], ['bond', 'Bonding'], ['mig', 'Migrated']].map(([k, l]) => `<button class="${ND.stage === k ? 'on' : ''}" data-stg="${k}">${l}</button>`).join('')}</div>`
-    + G('POOL', rv('lpOff', 'Launchpads', ND.lpOff.length ? `${Math.max(0, L - ND.lpOff.length)} of ${L}` : 'All') + rv('mkt', 'DEX / market', ND.mkt.length ? ND.mkt.length + ' on' : 'All') + rv('quote', 'Quote token', ND.quote.length ? ND.quote.join(', ') : 'All')
-      + rv('curve', 'Bonding curve %', ND.stage === 'mig' ? 'Off' : nxRT('curve', ND.curve), ND.stage === 'mig'), ND.stage === 'mig' ? "Bonding curve % only works for bonding coins, so it's off while Migrated is selected." : 'Launchpad = where the coin was born. DEX / market = where it trades now.');
+  if (NT === 'lp') h = G('POOL', rv('lpOff', 'Launchpads', ND.lpOff.length ? `${Math.max(0, L - ND.lpOff.length)} of ${L}` : 'All') + rv('mkt', 'DEX / market', ND.mkt.length ? ND.mkt.length + ' on' : 'All') + rv('quote', 'Quote token', ND.quote.length ? ND.quote.join(', ') : 'All')
+      + rv('curve', 'Bonding curve %', ND.stage === 'mig' ? 'Off' : nxRT('curve', ND.curve), ND.stage === 'mig'), ND.stage === 'mig' ? "Bonding curve % only works for bonding coins, so it's off while only Migrated is on." : 'Launchpad = where the coin was born. DEX / market = where it trades now.');
   else if (NT === 'mkt') h = G('MARKET', rv('age', 'Token age', nxAgeT(ND.age)) + rv('mc', 'Market cap', nxRT('mc', ND.mc)) + rv('vol', 'Volume', ND.vol ? ND.vol.tf + ' · ' + nxRT('vol', ND.vol) : 'Any') + rv('liq', 'Liquidity', nxRT('liq', ND.liq))
       + rv('hld', 'Total holders', nxRT('hld', ND.hld)) + rv('fee', 'Trading fees', nxRT('fee', ND.fee)), 'Market cap and liquidity are current values. Token age sets how far back New looks (up to 10 days).');
   else if (NT === 'aud') h = G('% OF SUPPLY', ['top', 'dev', 'snp', 'bun', 'ins'].map(k => rv(k, NXR[k][0], nxRT(k, ND[k]))).join(''));
@@ -740,7 +745,8 @@ function hotRow(t) {
   const grid = st('users', t.holders != null ? fmt(t.holders) : '—') + st('crown', pct(t.top10), rk(t.top10, 30, 50)) + st('chef', pct(t.dev), rk(t.dev, 5, 15)) + st('target', pct(t.snipers), rk(t.snipers, 5, 15))
     + st('stack', pct(t.bundlers), rk(t.bundlers, 5, 15)) + st('swap', t.buys != null ? `<span class="okc">${kfmt(t.buys)}</span>/<span class="erc">${kfmt(t.sells || 0)}</span>` : '—') + st('receipt', t.fees != null ? sol(t.fees, 11) : '—')
     + (t.chat !== undefined ? `<div data-stat="chat" class="${t.chat ? 'chatc' : ''}">${ic('chat')}<span>${fmt(t.chat || 0)}</span></div>` : '');
-  const bond = t.stage === 'bond' && t.curve != null ? `<div class="bnd"><span>Bonding</span><div class="bbar"><div style="width:${Math.max(2, Math.min(100, t.curve))}%"></div></div><b>${Math.round(t.curve)}%</b></div>` : '';
+  const bond = t.stage === 'bond' && t.curve != null ? `<div class="bnd"><span>Bonding</span><div class="bbar"><div style="width:${Math.max(2, Math.min(100, t.curve))}%"></div></div><b>${Math.round(t.curve)}%</b></div>`
+    : t.migTag && t.stage === 'mig' ? `<div class="bnd"><span class="srp mg" style="margin:0">Migrated</span></div>` : '';
   const wl = t.wl || [], more = (t.wn || 0) - Math.min(wl.length, (t.wn || 0) > 6 ? 5 : 6);
   const stack = (t.wn || 0) > 6 ? wl.slice(0, 5).map(w => wAv(w)).join('') + `<span class="wav more">+${t.wn - 5}</span>` : wl.map(w => wAv(w)).join('');
   const lmv = t.showLm && t.lm ? `<div class="lmv">${wAv(t.lm)}<b>${esc(t.lm.name || (t.lm.x ? '@' + t.lm.x : t.lm.kind === 'dev' ? 'Dev' : 'Wallet'))}</b>${t.lm.act === 'launch' ? `<span class="ltag">Launched</span>${t.devN != null ? `<span>· ${fmt(t.devN)} / ${fmt(t.devMig || 0)} migrated</span>` : ''}` : `<span>bought ${sol(t.lm.sol || 0, 10)}</span>`}<span>· ${ago(t.lm.ts)} ago</span></div>` : '';
