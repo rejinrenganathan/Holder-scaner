@@ -9,7 +9,7 @@
 // the plan price to the payment wallet with that key attached. The server finds the transfer by the key on Helius, checks recipient,
 // exact amount, confirmation and that the signature was never used before, then turns the plan on. A cron re-checks every 5 minutes.
 
-const API_V = 35;
+const API_V = 36;
 // Owner wallet(s) — always allowed into the dashboard. More owners can be added in Site control.
 const OWNER_WALLETS = 'CZQkA9JszBPP7x2LescrtZwh1LGoxZwnW68wLbdFPz93';
 // Sites allowed to call this API from a browser
@@ -941,6 +941,138 @@ async function hotFeed(req, env, s, u, full, later, q, spikes) {
   const devNew = DV.tab.on && follow ? ((await DB.prepare("SELECT COUNT(*) n FROM dev_launch l JOIN site_wallets sw ON sw.wallet = l.wallet AND sw.kind = 'dev' AND sw.hidden = 0 WHERE l.ts > ?").bind(t - 3600).first()) || {}).n || 0 : 0;
   return json(req, { ok: true, devNew, tab: spikes ? 'spikes' : isNew ? 'new' : only || 'hot', ks, spk: spikes ? { min: Math.round(win / 60), buys: R(RU.spk, 'buys') || 1, market: !!RU.spk.market.on } : undefined, win, plan, mode: ALL ? 'all' : 'tracked', limit: full ? null : FREE, count, tokens: q.get('dry') ? [] : vis, locked: count - vis.length, waiting, filters: f, diag: D, hid });
 }
+// ---------- New tab: Solana Tracker /search (whole market, newest → oldest, up to 10 days) + checks it can't do itself ----------
+const NF_FREE = new Set(['age', 'mc', 'vol', 'liq', 'stage', 'lpOff']);
+const NF_RANGE = { age: 864000, mc: 1e13, liq: 1e12, hld: 1e9, fee: 1e9, curve: 100, top: 100, dev: 100, snp: 100, bun: 100, ins: 100, chat: 1e9 };
+const NF_SOC = { x: 'twitter', web: 'website', tg: 'telegram', ig: 'instagram', tt: 'tiktok', dc: 'discord', yt: 'youtube', rd: 'reddit', gh: 'github', fb: 'facebook' };
+const NF_TF = ['5m', '30m', '1h', '6h', '24h'], NF_PCTF = ['5m', '30m', '6h', '24h'], NF_QUOTES = ['SOL', 'USDC', 'USDT', 'USD1', 'CASH', 'CBBTC', 'LBTC'];
+const NF_SORT = { new: 'createdAt', vol: 'volume', mc: 'marketCapUsd', fees: 'fees.totalTrading', hld: 'holders', curve: 'curvePercentage', chat: 'communityMessages' };
+const nfRange = (o, hi) => { if (!o || typeof o !== 'object') return null; const c = x => x === '' || x == null || !isFinite(+x) ? null : Math.max(0, Math.min(hi, +x)); const a = c(o.min), b = c(o.max); return a == null && b == null ? null : { min: a, max: b }; };   // too big = the limit, never "off"
+function nfParse(raw, full) {
+  let r = {}; try { r = JSON.parse(raw || '{}') || {}; } catch (e) { }
+  const ok = k => full || NF_FREE.has(k), f = { sort: full && NF_SORT[r.sort] ? r.sort : 'new', stage: ['bond', 'mig'].includes(r.stage) ? r.stage : 'both' };
+  if (r.age && typeof r.age === 'object') r.age = { min: r.age.min != null ? Math.min(864000, +r.age.min) : null, max: r.age.max != null ? Math.min(864000, +r.age.max) : null };   // longest allowed: 10 days
+  for (const [k, hi] of Object.entries(NF_RANGE)) if (ok(k)) f[k] = nfRange(r[k], hi);
+  if (!f.age) f.age = { min: null, max: 4 * 86400 }; if (f.age.max == null || f.age.max > 864000) f.age.max = f.age.max == null ? 4 * 86400 : 864000;
+  if (f.stage === 'mig') f.curve = null;   // bonding curve only means something for coins still bonding
+  const vr = nfRange(r.vol, 1e13); f.vol = vr ? { ...vr, tf: NF_TF.includes(r.vol.tf) ? r.vol.tf : '1h' } : null;
+  f.lpOff = Array.isArray(r.lpOff) ? r.lpOff.filter(x => typeof x === 'string').slice(0, 80) : [];
+  if (full) {
+    f.mkt = Array.isArray(r.mkt) ? r.mkt.filter(x => typeof x === 'string' && /^[\w.-]{1,40}$/.test(x)).slice(0, 30) : [];
+    f.quote = Array.isArray(r.quote) ? r.quote.filter(x => NF_QUOTES.includes(x)) : [];
+    f.soc = Array.isArray(r.soc) ? r.soc.filter(x => x in NF_SOC) : [];
+    for (const k of ['paid', 'boost', 'ads', 'img']) f[k] = !!r[k];
+    const pr = r.pc && typeof r.pc === 'object' ? r.pc : null, n2 = v => v === '' || v == null || !isFinite(+v) ? null : Math.max(-100, Math.min(1e6, +v));
+    f.pc = pr && (n2(pr.min) != null || n2(pr.max) != null) ? { min: n2(pr.min), max: n2(pr.max), tf: NF_PCTF.includes(pr.tf) ? pr.tf : '5m' } : null;
+  } else { f.mkt = []; f.quote = []; f.soc = []; f.paid = f.boost = f.ads = f.img = false; f.pc = null; }
+  return f;
+}
+const nfSec = x => !x ? null : x > 1e12 ? Math.floor(x / 1000) : Math.floor(x);
+const nfPc = (r, tf) => { const e = (r.events || r.priceChanges || {})[tf]; const v = typeof e === 'number' ? e : e && (e.priceChangePercentage ?? e.change ?? e.pct); return v == null || !isFinite(+v) ? null : +v; };
+const nfLp = r => { const n = r.launchpad && (r.launchpad.name || r.launchpad); if (n && typeof n === 'string') return LP_KEY[normLp(n)] || n; for (const [re, name] of SUFFIX_LP) if (re.test(r.mint || '')) return name; return null; };
+const nfSoc = (r, k) => { const so = r.socials || {}; const v = so[NF_SOC[k]] ?? r[NF_SOC[k]] ?? (k === 'x' ? so.x : undefined); return !!(v && String(v).trim()); };
+function nfRow(r, f) {   // Solana Tracker row → the app's coin card
+  const tf = f.vol ? f.vol.tf : '1h', b = r.bundlers || {};
+  return { mint: r.mint, sym: r.symbol, name: r.name, img: r.image || null, mc: r.marketCapUsd ?? null, liq: r.liquidityUsd ?? null, vol: r['volume_' + tf] ?? r.volume ?? null,
+    created: nfSec((r.tokenDetails && r.tokenDetails.time) || r.createdAt), stage: r.status === 'graduated' ? 'mig' : 'bond', lp: nfLp(r), market: true, wn: 0,
+    curve: r.status === 'graduated' ? null : (r.launchpad && r.launchpad.curvePercentage) ?? r.curvePercentage ?? null,
+    holders: r.holders ?? null, top10: r.top10 ?? null, dev: r.dev ?? null, snipers: r.snipers ?? null, bundlers: b.percentage ?? null, insiders: r.insiders ?? null,
+    buys: r.buys ?? null, sells: r.sells ?? null, fees: r.fees ? (r.fees.totalTrading ?? r.fees.total ?? null) : null, chat: r.communityMessages ?? 0,
+    soc: { x: nfSoc(r, 'x'), web: nfSoc(r, 'web'), tg: nfSoc(r, 'tg') }, ch1: nfPc(r, '1h'), pc: { '5m': nfPc(r, '5m'), '30m': nfPc(r, '30m'), '6h': nfPc(r, '6h'), '24h': nfPc(r, '24h') }, dexMarket: r.market || null };
+}
+function nfParams(f, T) {
+  const p = { sortBy: NF_SORT[f.sort], sortOrder: 'desc', limit: 100, minTokenCreatedAt: T - f.age.max };
+  if (f.sort === 'vol') p.sortBy = 'volume_' + (f.vol ? f.vol.tf : '1h');
+  if (f.age.min) p.maxTokenCreatedAt = T - f.age.min;
+  if (f.stage === 'mig') p.status = 'graduated';
+  const mm = (k, a, b) => { const r = f[k]; if (!r) return; if (r.min != null) p[a] = r.min; if (r.max != null) p[b] = r.max; };
+  mm('mc', 'minMarketCap', 'maxMarketCap'); mm('liq', 'minLiquidity', 'maxLiquidity'); mm('hld', 'minHolders', 'maxHolders'); mm('fee', 'minFeesTrading', 'maxFeesTrading');
+  mm('curve', 'minCurvePercentage', 'maxCurvePercentage'); mm('top', 'minTop10', 'maxTop10'); mm('dev', 'minDev', 'maxDev'); mm('snp', 'minSnipers', 'maxSnipers');
+  mm('ins', 'minInsiders', 'maxInsiders'); mm('bun', 'minBundlerPercentage', 'maxBundlerPercentage'); mm('chat', 'minCommunityMessages', 'maxCommunityMessages');
+  if (f.vol) { if (f.vol.min != null) p['minVolume_' + f.vol.tf] = f.vol.min; if (f.vol.max != null) p['maxVolume_' + f.vol.tf] = f.vol.max; }
+  if (f.mkt.length) p.market = f.mkt.join(','); if (f.quote.length) p.quoteToken = f.quote.join(',');
+  if (f.img) p.hasImage = true; if (f.pc) p.showPriceChanges = true;
+  return p;
+}
+// every filter is checked again here (search pages can carry a few promoted rows that don't match)
+function nfPass(r, f, T, LPS, D) {
+  if (!r || !r.mint) return false;
+  if (r.mintAuthority || r.freezeAuthority) { D.unsafe++; return false; }                   // safety, always on
+  const lp = nfLp(r); if (!lp) { D.noLp++; return false; }                                   // launchpad coins only, always on
+  if (LPS.on[lp] === false) { D.lpOff++; return false; }
+  const fail = k => { D.by[k] = (D.by[k] || 0) + 1; return false; };
+  const inr = (v, rg) => !rg || (v != null && (rg.min == null || v >= rg.min) && (rg.max == null || v <= rg.max));
+  const created = nfSec((r.tokenDetails && r.tokenDetails.time) || r.createdAt), age = created ? T - created : null;
+  if (!inr(age, f.age)) return fail('age');
+  if (f.stage === 'mig' && r.status !== 'graduated') return fail('stage'); if (f.stage === 'bond' && r.status === 'graduated') return fail('stage');
+  if (f.lpOff.includes(lp)) return fail('lpOff');
+  if (f.mkt.length && !f.mkt.includes(r.market)) return fail('mkt');
+  const b = r.bundlers || {}, vals = { mc: r.marketCapUsd, liq: r.liquidityUsd, hld: r.holders, fee: r.fees ? (r.fees.totalTrading ?? r.fees.total) : null, top: r.top10, dev: r.dev, snp: r.snipers, bun: b.percentage, ins: r.insiders, chat: r.communityMessages ?? 0,
+    curve: r.status === 'graduated' ? null : (r.launchpad && r.launchpad.curvePercentage) ?? r.curvePercentage };
+  for (const k of Object.keys(vals)) if (f[k] && !inr(vals[k], f[k])) return fail(k);
+  if (f.vol && !inr(r['volume_' + f.vol.tf], f.vol)) return fail('vol');
+  if (f.img && !r.image) return fail('img');
+  for (const k of f.soc) if (!nfSoc(r, k)) return fail('soc');
+  if (f.pc && !inr(nfPc(r, f.pc.tf), f.pc)) return fail('pc');
+  return true;
+}
+async function stSearch(env, key, p) {
+  const qs = Object.entries(p).map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&');
+  const r = await fetch('https://data.solanatracker.io/search?' + qs, { headers: { 'x-api-key': key, accept: 'application/json' } }); await bump(env, 'call_stracker');
+  if (!r.ok) { const e = new Error('Solana Tracker answered ' + r.status); e.status = r.status; throw e; }
+  return r.json();
+}
+async function newFeed(req, env, s, u, full, later, q) {
+  const T = now(), f = nfParse(q.get('f'), full), LPS = await lpState(env, s), dry = q.get('dry') === '1';
+  const PAGE = full ? 20 : Math.max(1, +s.free_tokens || 4), BUDGET = dry ? 2 : 10, key = await getKey(env, 'stracker');
+  const plan = u ? (isOwner(u, s) ? 'owner' : planActive(u) ? u.plan : 'free') : 'guest';
+  const base = { ok: true, tab: 'new', plan, filters: f, maxAge: f.age.max };
+  if (!key) return json(req, { ...base, tokens: [], next: null, done: true, stErr: 'No Solana Tracker key' });
+  let st = null; try { st = q.get('cur') ? JSON.parse(atob(q.get('cur'))) : null; } catch (e) { st = null; }
+  if (!full) st = null;   // free: first page only
+  const p = nfParams(f, Math.floor(T / 60) * 60), ck = 'nf:' + JSON.stringify([p, st, PAGE, dry, f.soc, f.pc, f.paid, f.boost, f.ads, f.lpOff, f.stage]);
+  MEM.nf = MEM.nf || new Map(); const hit = MEM.nf.get(ck); if (hit && Date.now() - hit.t < 45000) return json(req, hit.j);
+  const D = { checked: 0, noLp: 0, lpOff: 0, unsafe: 0, by: {} }, out = [], seen = new Set();
+  let cur = st ? st.c : null, idx = st ? st.i || 0 : 0, calls = 0, next = null, done = false, total = null, lastCreated = null, stErr = null;
+  const dexOn = f.paid || f.boost || f.ads, cand = [];
+  try {
+    outer: while (calls < BUDGET) {
+      const j = await stSearch(env, key, cur ? { ...p, cursor: cur } : p); calls++;
+      if (total == null && j && typeof j.total === 'number') total = j.total;
+      const rows = Array.isArray(j && j.data) ? j.data : [];
+      for (let k = idx; k < rows.length; k++) {
+        const r = rows[k]; D.checked++; const c = nfSec((r.tokenDetails && r.tokenDetails.time) || r.createdAt); if (c) lastCreated = lastCreated == null ? c : Math.min(lastCreated, c);
+        if (seen.has(r.mint) || !nfPass(r, f, T, LPS, D)) continue; seen.add(r.mint);
+        const after = k + 1 < rows.length ? { c: cur, i: k + 1 } : j.hasMore && j.nextCursor ? { c: j.nextCursor, i: 0 } : null;
+        if (dexOn) cand.push({ r, after }); else out.push(r);
+        if (!dexOn && out.length >= PAGE) { next = k + 1 < rows.length ? { c: cur, i: k + 1 } : j.hasMore && j.nextCursor ? { c: j.nextCursor, i: 0 } : null; if (!next) done = true; break outer; }
+        if (dexOn && cand.length >= PAGE * 2) { next = k + 1 < rows.length ? { c: cur, i: k + 1 } : j.hasMore && j.nextCursor ? { c: j.nextCursor, i: 0 } : null; if (!next) done = true; break outer; }
+      }
+      if (!j || !j.hasMore || !j.nextCursor || !rows.length) { done = true; next = null; break; }
+      cur = j.nextCursor; idx = 0; next = { c: cur, i: 0 };   // budget used up → See more starts here
+    }
+  } catch (e) { stErr = String(e.message || e).slice(0, 120); if (e.status === 429 || e.status === 401 || e.status === 403) await logEvent(env, 'error', 'new', stErr, e.status === 429 ? 'Out of Solana Tracker credits or too many calls' : 'Check the Solana Tracker key'); }
+  // DEX paid / boosted / ads: DexScreener, checked only for coins that passed everything else (yes / no, no time window)
+  let waiting = 0;
+  if (dexOn && cand.length) {
+    const mints = cand.map(x => x.r.mint), metas = await metaGet(env, mints);
+    await dexRefresh(env, mints, metas, new Set(mints));
+    if (f.ads) later(stWork(env, mints.slice(0, 40), true).catch(() => 0));
+    for (const { r, after } of cand) { const v = view(r.mint, metas[r.mint] || {}, 3600);
+      if (f.paid && !v.paid) { D.by.paid = (D.by.paid || 0) + 1; continue; } if (f.boost && !v.boosted) { D.by.boost = (D.by.boost || 0) + 1; continue; }
+      if (f.ads && v.ads !== true) { if (v.ads === null) waiting++; D.by.ads = (D.by.ads || 0) + 1; continue; }
+      out.push(r); if (out.length >= PAGE) { next = after; done = !after; break; } }
+  }
+  // markets seen in live data → the DEX / market list in the app
+  const mk = [...new Set(out.map(r => r.market).filter(x => typeof x === 'string' && x.length <= 40))];
+  if (mk.length) later((async () => { const c = (await cacheGet(env, 'nf:markets', 86400 * 30)) || { m: [] }; const m = [...new Set([...(c.m || []), ...mk])].slice(0, 40); if (m.length !== (c.m || []).length) await cachePut(env, 'nf:markets', { m }); })().catch(() => { }));
+  const markets = ((await cacheGet(env, 'nf:markets', 86400 * 30)) || { m: [] }).m || [];
+  const tokens = out.slice(0, PAGE).map(r => nfRow(r, f));
+  const j = { ...base, tokens, count: tokens.length, more: !!next && !done, next: full && next && !done ? btoa(JSON.stringify(next)) : null, done: done && !next, total, checked: D.checked, checkedTo: lastCreated, calls,
+    diag: D, waiting, stErr, markets, quotes: NF_QUOTES, limit: full ? null : PAGE, locked: !full && total ? Math.max(0, total - tokens.length) : 0 };
+  if (!stErr) { MEM.nf.set(ck, { t: Date.now(), j }); if (MEM.nf.size > 300) for (const k of [...MEM.nf.keys()].slice(0, 100)) MEM.nf.delete(k); }
+  return json(req, j);
+}
 // which filter hides the most coins, and one value for it that brings coins back (only coins that fail just that filter count, so the number is exact)
 const sig2 = (x, up) => { if (!(x > 0)) return 0; const p = Math.pow(10, Math.floor(Math.log10(x)) - 1); return Number(((up ? Math.ceil(x / p) : Math.floor(x / p)) * p).toPrecision(12)); };
 function hidSummary(f, HID, MISS, ONLY, passN) {
@@ -1183,6 +1315,7 @@ async function publicApi(req, env, path, s, u, full, later) {
   const scope = follow ? '' : ' AND uw.wallet IS NOT NULL';   // "follow site KOLs" off → only the user's own wallets
 
   if (path === '/api/feed' && q.get('tab') === 'dev' && !rulesOf(s).dev.tab.on && !(u && isOwner(u, s))) return json(req, { ok: true, tab: 'dev', off: true, tokens: [], locked: 0 });
+  if (path === '/api/feed' && q.get('tab') === 'new') return newFeed(req, env, s, u, full, later, q);
   if (path === '/api/feed' && ['new', 'hot', 'spikes', 'kol', 'smart', 'mine', 'dev'].includes(q.get('tab')) && (q.get('tab') !== 'mine' || u)) return hotFeed(req, env, s, u, full, later, q, q.get('tab') === 'spikes');
   if (path === '/api/feed') {
     const tab = ['hot', 'kol', 'smart', 'spikes', 'mine'].includes(q.get('tab')) ? q.get('tab') : 'hot';
