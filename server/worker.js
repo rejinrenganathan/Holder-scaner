@@ -9,7 +9,7 @@
 // the plan price to the payment wallet with that key attached. The server finds the transfer by the key on Helius, checks recipient,
 // exact amount, confirmation and that the signature was never used before, then turns the plan on. A cron re-checks every 5 minutes.
 
-const API_V = 38;
+const API_V = 39;
 // Owner wallet(s) — always allowed into the dashboard. More owners can be added in Site control.
 const OWNER_WALLETS = 'CZQkA9JszBPP7x2LescrtZwh1LGoxZwnW68wLbdFPz93';
 // Sites allowed to call this API from a browser
@@ -968,7 +968,9 @@ function nfParse(raw, full) {
   return f;
 }
 const nfSec = x => !x ? null : x > 1e12 ? Math.floor(x / 1000) : Math.floor(x);
-const nfPc = (r, tf) => { const e = (r.events || r.priceChanges || {})[tf]; const v = typeof e === 'number' ? e : e && (e.priceChangePercentage ?? e.change ?? e.pct); return v == null || !isFinite(+v) ? null : +v; };
+const nfPc = (r, tf) => {   // price change % for a window — Solana Tracker field names differ by endpoint, so every known shape is read
+  for (const src of [r.events, r.priceChanges, r.priceChange, r.price_changes]) { if (!src || typeof src !== 'object') continue; const e = src[tf] ?? src['priceChange' + tf] ?? src['m' + tf]; const v = typeof e === 'number' ? e : e && (e.priceChangePercentage ?? e.change ?? e.pct ?? e.percentage); if (v != null && isFinite(+v)) return +v; }
+  const v = r['priceChange_' + tf] ?? r['priceChange' + tf]; return v == null || !isFinite(+v) ? null : +v; };
 const nfLp = r => { const n = r.launchpad && (r.launchpad.name || r.launchpad); if (n && typeof n === 'string') return LP_KEY[normLp(n)] || n; for (const [re, name] of SUFFIX_LP) if (re.test(r.mint || '')) return name; return null; };
 const nfSoc = (r, k) => { const so = r.socials || {}; const v = so[NF_SOC[k]] ?? r[NF_SOC[k]] ?? (k === 'x' ? so.x : undefined); return !!(v && String(v).trim()); };
 function nfRow(r, f) {   // Solana Tracker row → the app's coin card
@@ -991,7 +993,7 @@ function nfParams(f, T) {
   mm('ins', 'minInsiders', 'maxInsiders'); mm('bun', 'minBundlerPercentage', 'maxBundlerPercentage'); mm('chat', 'minCommunityMessages', 'maxCommunityMessages');
   if (f.vol) { if (f.vol.min != null) p['minVolume_' + f.vol.tf] = f.vol.min; if (f.vol.max != null) p['maxVolume_' + f.vol.tf] = f.vol.max; }
   if (f.mkt.length) p.market = f.mkt.join(','); if (f.quote.length) p.quoteToken = f.quote.join(',');
-  if (f.img) p.hasImage = true; if (f.pc) p.showPriceChanges = true;
+  if (f.img) p.hasImage = true; p.showPriceChanges = true;   // always: the card shows the 1h change
   return p;
 }
 // every filter is checked again here (search pages can carry a few promoted rows that don't match)

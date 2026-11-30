@@ -196,6 +196,7 @@ a{color:var(--acc)}
 .srp{font-size:11px;font-weight:600;border-radius:7px;padding:1px 6px;margin-left:4px;vertical-align:1px}.srv{text-align:right;display:flex;flex-direction:column;gap:2px;flex:none}.srv b{font-size:15px;font-weight:600}.srv .mu{font-size:12px}
 .srp.mg{background:rgba(255,214,10,.16);color:#ffd60a}.srp.bd{background:rgba(48,209,88,.16);color:#30d158}.srch2{margin:12px 0 8px}.srch2 .ch{cursor:pointer}
 .srp.k{background:rgba(255,214,10,.16);color:#ffd60a}.srp.s{background:rgba(10,132,255,.16);color:#0a84ff}.srp.d{background:rgba(48,209,88,.16);color:#30d158}.srp.m{background:rgba(191,90,242,.16);color:#bf5af2}
+#fwin{max-width:100%;overflow:hidden}body{overflow-x:hidden}
 .chatc,.chatc .ic{color:#0a84ff!important}.nxend{text-align:center;color:var(--tx2);font-size:13px;padding:18px 0 8px;cursor:pointer}
 .nxf{display:flex;background:#2c2c2e;border-radius:12px}.nxf label{flex:1;padding:9px 13px;display:block}.nxf label+label{border-left:.5px solid #3a3a3c}.nxf small{display:block;font-size:11px;color:var(--tx2)}
 .nxf input{width:100%;background:none;border:0;color:#fff;font-size:18px;padding:2px 0;outline:none}.nxc .ch{cursor:pointer}
@@ -521,8 +522,8 @@ async function NewFeed(quiet) {
   if (!quiet || !$('#fl')) {
     const L = nxActive(NX);
     $('#fwin').className = 'hwin';
-    $('#fwin').innerHTML = `<button class="hfb" id="nfb" aria-label="Filters">${FILT_ICO}<span class="hdot ${L.length ? 'ok' : 'off'}"></span></button>` + (L.length ? L.map(([k, l]) => `<span class="ch nfc" style="flex:none;margin-right:6px" data-k="${k}">${esc(l)}</span>`).join('') : '<span class="ch nfc" style="flex:none">Newest first</span>');
-    $('#nfb').onclick = () => newSheet(); $('#fwin').querySelectorAll('.nfc').forEach(c => c.onclick = () => newSheet());
+    $('#fwin').innerHTML = `<button class="hfb" id="nfb" aria-label="Filters${L.length ? ' · ' + L.length + ' on' : ''}">${FILT_ICO}${L.length ? '<span class="hdot ok"></span>' : ''}</button>`;   // one green dot when filters are on — no chips (they pushed the page sideways)
+    $('#nfb').onclick = () => newSheet();
     $('#fnote').style.display = '';
   }
   let j; try { j = await api(nxQuery(NX)); } catch (e) { return feedFail(e, Feed); }
@@ -532,7 +533,7 @@ async function NewFeed(quiet) {
   if (j.stErr && !j.tokens.length) { $('#fnote').textContent = ''; emptyC('Coin data paused', "Solana Tracker isn't answering right now. Its credits may be used up."); return autoRefresh(Feed); }
   nxNote(j);
   if (!j.tokens.length) {
-    if (nxActive(NX).length) emptyC('No matches', `No coins from the last ${fDur(j.maxAge || 345600)} pass your filters`, ['Edit filters', () => newSheet()], ['Reset filters', () => actionSheet('Turn off all New filters?', 'Reset filters', () => { NX = NX0(); saveNX(); Feed(); })]);
+    if (nxActive(NX).length) emptyC('No matches', `No coins from the last ${fDur(j.maxAge || 345600)} pass your filters`, (j.maxAge || 345600) < 864000 ? ['Look back 10 days', () => { NX.age = { min: NX.age ? NX.age.min : null, max: 864000 }; saveNX(); Feed(); }] : ['Edit filters', () => newSheet()], ['Reset filters', () => actionSheet('Turn off all New filters?', 'Reset filters', () => { NX = NX0(); saveNX(); Feed(); })]);
     else emptyC(j.waiting ? 'Loading tokens' : 'No new coins yet', 'New launches show up here within a minute');
     return autoRefresh(Feed);
   }
@@ -547,9 +548,11 @@ function nxDraw() {
   const j = NS.j, seen = new Set(), rows = NS.items.filter(t => !seen.has(t.mint) && seen.add(t.mint));
   for (const t of rows) META.set(t.mint, { t: Date.now(), d: { sym: t.sym, name: t.name, img: t.img, mc: t.mc, liq: t.liq, ch1: t.ch1, ch5: t.pc && t.pc['5m'], ch24: t.pc && t.pc['24h'], age: t.created ? t.created * 1000 : null } });
   const fake = j.locked ? Array.from({ length: Math.min(4, j.locked) }, (_, i) => `<div class="tk"><div class="av">??</div><div class="tm"><div class="t1">$LOCKED${i + 1}</div><div class="t2">New coin</div></div><div class="tr"><div class="t1">$42K</div></div></div>`).join('') : '';
-  const end = j.locked ? '' : NS.next ? `<div class="nxend" id="nxmore"><span class="spin"></span>${NS.checkedTo ? ' Checked back to ' + ago(NS.checkedTo) : ''}</div>` : `<div class="nxend">That's all from the last ${fDur(j.maxAge || 345600)}</div>`;
+  const deeper = (j.maxAge || 345600) < 864000 ? `<button class="lkb b" id="nxdeep" style="display:block;margin:10px auto 0">Look back 10 days</button>` : '';
+  const end = j.locked ? '' : NS.next ? `<div class="nxend" id="nxmore"><span class="spin"></span>${NS.checkedTo ? ' Checked back to ' + ago(NS.checkedTo) : ''}</div>` : `<div class="nxend">That's all from the last ${fDur(j.maxAge || 345600)}${deeper}</div>`;
   $('#fl').innerHTML = `<div class="tl">${rows.map(hotRow).join('')}</div>` + end + (j.locked ? `<div class="lockwrap"><div class="cd blur" style="padding:2px 16px">${fake}</div><div class="unlock">${lockCard(j.locked, 'tokens')}</div></div>` : '');
   bindRows($('#fl'));
+  const dp = $('#nxdeep'); if (dp) dp.onclick = () => { buzz(6); NX.age = { min: NX.age ? NX.age.min : null, max: 864000 }; saveNX(); Feed(); };
   const m = $('#nxmore'); if (m && 'IntersectionObserver' in window) { const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); nxMore(); } }, { rootMargin: '400px' }); io.observe(m); }
 }
 async function nxMore() {   // next 20 (the server carries on from the exact coin it stopped at)
