@@ -215,6 +215,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const short = w => w ? w.slice(0, 4) + '…' + w.slice(-4) : '';
 const fmt = n => Number(n || 0).toLocaleString('en-US');
+const kfmt = n => { n = +n || 0; const k = (v, u) => (v >= 100 ? Math.round(v) : (Math.round(v * 10) / 10)) + u; return n >= 1e6 ? k(n / 1e6, 'M') : n >= 1e3 ? k(n / 1e3, 'K') : String(Math.round(n)); };   // 1029 → 1K, 76400 → 76.4K
 const ago = ts => { if (!ts) return '—'; const d = Math.max(0, Math.floor(Date.now() / 1000) - ts); return d < 60 ? d + 's' : d < 3600 ? Math.floor(d / 60) + 'm' : d < 86400 ? Math.floor(d / 3600) + 'h' : Math.floor(d / 86400) + 'd'; };
 const usd = n => n == null ? '—' : n >= 1e9 ? '$' + (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? '$' + (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? '$' + (n / 1e3).toFixed(1) + 'K' : '$' + Math.round(n);
 const SOLI = (w = 12) => `<svg class="soli" width="${w}" height="${Math.round(w * .84)}" viewBox="0 0 24 20" aria-label="SOL"><path d="M4.5 1h18l-3 3.6h-18z" fill="#14f195"/><path d="M1.5 8.2h18l3 3.6h-18z" fill="#9945ff"/><path d="M4.5 15.4h18l-3 3.6h-18z" fill="#14f195"/></svg>`;
@@ -524,7 +525,7 @@ async function NewFeed(quiet) {
     $('#fwin').className = 'hwin';
     $('#fwin').innerHTML = `<button class="hfb" id="nfb" aria-label="Filters${L.length ? ' · ' + L.length + ' on' : ''}">${FILT_ICO}${L.length ? '<span class="hdot ok"></span>' : ''}</button>`;   // one green dot when filters are on — no chips (they pushed the page sideways)
     $('#nfb').onclick = () => newSheet();
-    $('#fnote').style.display = '';
+    const fn = $('#fnote'); fn.style.cssText = 'margin:0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'; $('#fwin').append(fn);   // note sits beside the filter button — one row, less gap
   }
   let j; try { j = await api(nxQuery(NX)); } catch (e) { return feedFail(e, Feed); }
   liveDot(true); devCount(j.devNew);
@@ -737,7 +738,7 @@ function hotRow(t) {
   const meta = `<span class="okc" style="font-weight:600">${t.created ? ago(t.created) : ''}</span><button class="cpb" data-cp="${esc(t.mint)}" aria-label="Copy address">${ic('copy', 13)}</button>${t.vol != null ? `<span>V ${usd(t.vol)}</span>` : ''}`
     + (t.market || !t.wn ? `<span class="okc">${ic('shield', 13)}</span>${soc.x ? ic('x', 12) : ''}${soc.web ? ic('web', 12) : ''}${soc.tg ? ic('tg', 12) : ''}` : '');
   const grid = st('users', t.holders != null ? fmt(t.holders) : '—') + st('crown', pct(t.top10), rk(t.top10, 30, 50)) + st('chef', pct(t.dev), rk(t.dev, 5, 15)) + st('target', pct(t.snipers), rk(t.snipers, 5, 15))
-    + st('stack', pct(t.bundlers), rk(t.bundlers, 5, 15)) + st('swap', t.buys != null ? `<span class="okc">${fmt(t.buys)}</span>/<span class="erc">${fmt(t.sells || 0)}</span>` : '—') + st('receipt', t.fees != null ? sol(t.fees, 11) : '—')
+    + st('stack', pct(t.bundlers), rk(t.bundlers, 5, 15)) + st('swap', t.buys != null ? `<span class="okc">${kfmt(t.buys)}</span>/<span class="erc">${kfmt(t.sells || 0)}</span>` : '—') + st('receipt', t.fees != null ? sol(t.fees, 11) : '—')
     + (t.chat !== undefined ? `<div data-stat="chat" class="${t.chat ? 'chatc' : ''}">${ic('chat')}<span>${fmt(t.chat || 0)}</span></div>` : '');
   const bond = t.stage === 'bond' && t.curve != null ? `<div class="bnd"><span>Bonding</span><div class="bbar"><div style="width:${Math.max(2, Math.min(100, t.curve))}%"></div></div><b>${Math.round(t.curve)}%</b></div>` : '';
   const wl = t.wl || [], more = (t.wn || 0) - Math.min(wl.length, (t.wn || 0) > 6 ? 5 : 6);
