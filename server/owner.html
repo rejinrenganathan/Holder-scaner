@@ -556,15 +556,17 @@ async function scanCard(st) {
      <button class="sln" id="scStop">Stop scan</button></div>`;
   else if (st.started && st.ended && !st.deleted && !st.stopped && st.bots) el.innerHTML = `<div class="scd"><b>Scan done</b>
      <div class="row"><span>Bots found</span><span style="color:var(--wa)">${fmt(st.bots)}</span></div><div class="row"><span>Normal traders</span><span>${fmt(st.ok || 0)}</span></div>
+     ${st.spam ? `<div class="row"><span>Busy only from spam sent to them</span><span>${fmt(st.spam)}</span></div>` : ''}
      ${st.fail ? `<div class="row"><span>Couldn't check</span><span class="mu">${fmt(st.fail)}</span></div>` : ''}<div class="mu" style="margin-top:6px">Helius will watch ${fmt(st.watch)} wallets</div>
-     <button class="scta" id="scDel">Delete ${fmt(st.bots)} bots</button><button class="sln" id="scRev">Review list first</button></div>`;
+     <button class="scta" id="scDel">Delete ${fmt(st.bots)} bots</button><button class="sln" id="scRev">Review list first</button><button class="sln" id="scUndo">Move back all ${fmt(st.bots)}</button></div>`;
   else el.innerHTML = `<div class="scd"><b>Scan for bots</b><div class="mu" style="margin-top:4px">Checks ${fmt(st.todo)} wallets with Helius. Rule: more than ${fmt(botR(SETS).perDay.v)} tx a day.</div>
      <div class="mu" style="margin-top:6px">${st.started && st.ended ? `Last scan ${ago(st.ended)}: ${fmt(st.found || 0)} found${st.deleted ? `, ${fmt(st.deleted)} deleted` : ''}${st.stopped ? ' (stopped)' : ''} · ` : ''}${st.err ? esc(st.err) + ' · ' : ''}Uses about ${kC(st.todo)}–${kC(st.todo * 10)} credits</div>
-     <button class="scta" id="scGo">Start scan</button></div>`;
+     <button class="scta" id="scGo">Start scan</button>${st.started && st.bots && !st.on ? `<button class="sln" id="scUndo">Move back ${fmt(st.bots)} from last scan</button>` : ''}</div>`;
   const on = (id, f) => { const b = $('#' + id); if (b) b.onclick = f; };
   on('scGo', e => act(e.target, async () => { const r = await api('/api/owner/bots/scan', { body: { action: 'start' } }); toast('Scan started'); scanCard(r.scan); }));
   on('scStop', () => api('/api/owner/bots/scan', { body: { action: 'stop' } }).then(r => { scanCard(r.scan); loadW(); }).catch(e => toast(e.message)));
   on('scDel', () => menu(null, [[`Delete ${fmt(st.bots)} bots`, async () => { try { const r = await api('/api/owner/bots/scan', { body: { action: 'delete' } }); toast(`${fmt(r.scan.deleted)} bots deleted`); loadW(); } catch (e) { toast(e.message); } }, true]], 'They are removed from your wallet list'));
+  on('scUndo', () => menu(null, [[`Move back ${fmt(st.bots)} wallets`, async () => { try { const r = await api('/api/owner/bots/scan', { body: { action: 'undo' } }); toast(`${fmt(r.scan.undone)} moved back`); loadW(); } catch (e) { toast(e.message); } }]], 'They go back to their KOL / Smart / Dev list'));
   on('scRev', () => { const c = $('#bwhy .ch[data-y="nonstop"]'); if (c) c.click(); });
   if (st.on) scanLoop();
 }
@@ -590,7 +592,7 @@ function botSheet(r) {
     bg.querySelector('#bk1').onclick = () => botAct([r.wallet], 'keep'); bg.querySelector('#bb1').onclick = () => botAct([r.wallet], 'back'); bg.querySelector('#bd1').onclick = () => botAct([r.wallet], 'delete');
     try { const j = await api('/api/owner/wallets/act?wallet=' + r.wallet), x = j.stats, e = bg.querySelector('#bact'); if (!e) return;
       const mx = Math.max(1, ...j.hours.map(h => h.n)), h0 = Math.floor(Date.now() / 3600e3) - 23, by = {}; j.hours.forEach(h => by[h.hr] = h.n);
-      e.innerHTML = !x ? `<div class="mu">No activity in the last 24 h (saved when it was flagged: ${fmt(r.bot_n)} tx/day).</div>` : `
+      e.innerHTML = !x ? `<div class="mu">Flagged at ${fmt(r.bot_n)} own tx/day. Live activity isn't recorded while live tracking is off.</div>` : `
        <div class="g3"><div class="kp"><div class="mu">Tx · 24h</div><div class="kn">${fmt(x.n)}</div></div><div class="kp"><div class="mu">Tokens</div><div class="kn">${fmt(x.toks)}</div></div><div class="kp"><div class="mu">Avg SOL</div><div class="kn">${x.avg == null ? '—' : x.avg.toFixed(3)}</div></div></div>
        <div class="bars" title="Events per hour, last 24 h">${Array.from({ length: 24 }, (_, i) => `<i style="height:${Math.max(2, Math.round((by[h0 + i] || 0) / mx * 100))}%"></i>`).join('')}</div><div class="mu3">Events per hour · last 24 h</div>
        ${j.flip && j.flip.best != null ? `<div class="row"><span>Fastest buy → sell</span><span>${j.flip.best}s</span></div>` : ''}
@@ -1368,7 +1370,7 @@ function More() {
    <div class="sec">Account</div>
    <div class="cd" style="padding:2px 16px"><div class="row"><div class="sq" style="background:#5e5ce6;border-radius:50%">${esc((me.email || me.wallet || '?')[0].toUpperCase())}</div><div class="rl"><div>${esc(me.email || short(me.wallet))}</div><div class="mu">Owner</div></div></div>
     <div class="row tap" id="so" style="margin:0 -16px;padding:9px 16px;color:var(--er)"><div class="sq" style="background:#ff453a">${svg('out')}</div><span style="flex:1">Sign out</span></div></div>
-   <div class="mu3 center" style="margin-top:18px">Holder Scan owner · server v33</div>`;
+   <div class="mu3 center" style="margin-top:18px">Holder Scan owner · server v34</div>`;
   $('#so').onclick = signOut;
 }
 

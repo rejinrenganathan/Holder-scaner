@@ -9,7 +9,7 @@
 // the plan price to the payment wallet with that key attached. The server finds the transfer by the key on Helius, checks recipient,
 // exact amount, confirmation and that the signature was never used before, then turns the plan on. A cron re-checks every 5 minutes.
 
-const API_V = 33;
+const API_V = 34;
 // Owner wallet(s) — always allowed into the dashboard. More owners can be added in Site control.
 const OWNER_WALLETS = 'CZQkA9JszBPP7x2LescrtZwh1LGoxZwnW68wLbdFPz93';
 // Sites allowed to call this API from a browser
@@ -1057,11 +1057,24 @@ async function botSweep(env, force) {
 // ---------- Scan for bots: checks each watched site wallet with Helius (last 1,000 signatures) — works without the webhook ----------
 async function scanState(env) { const s = await getSettings(env); try { return JSON.parse(s.botscan || '{}') || {}; } catch (e) { return {}; } }
 async function scanSave(env, st) { await setSetting(env, 'botscan', JSON.stringify(st)); }
-async function txPerDay(env, key, w) {   // transactions in the last 24 h (≥1,000 → extrapolated from how fast the last 1,000 came)
-  const L = await rpc(env, key, 'getSignaturesForAddress', [w, { limit: 1000 }]) || [], T = now();
-  const day = L.filter(x => x.blockTime && x.blockTime >= T - 86400).length;
-  if (L.length === 1000 && day === 1000) { const old = L[999].blockTime || T - 86400; return Math.round(1000 * 86400 / Math.max(60, T - old)); }
-  return day;
+// own transactions per day: count of the last 1,000 signatures in 24 h (a fast burst counts as at most 1,000 an hour),
+// then — only if that's over the limit — 10 sample transactions decide how many the wallet signed itself (spam sent TO big wallets doesn't count)
+async function txPerDay(env, key, w, lim) {
+  const L = (await rpc(env, key, 'getSignaturesForAddress', [w, { limit: 1000 }]) || []).filter(x => x && x.blockTime), T = now();
+  const D = L.filter(x => x.blockTime >= T - 86400);
+  let all = D.length;
+  if (L.length >= 1000 && D.length >= 1000) { const span = Math.max(3600, T - L[L.length - 1].blockTime); all = Math.round(1000 * 86400 / span); }
+  if (all <= lim) return { n: all, all, own: null };
+  const pick = []; for (let i = 0; i < 10; i++) pick.push(D[Math.floor(i * D.length / 10)].signature);
+  let seen = 0, own = 0;
+  await Promise.all(pick.map(async sg => { try {
+    const tx = await rpc(env, key, 'getTransaction', [sg, { encoding: 'json', maxSupportedTransactionVersion: 0, commitment: 'confirmed' }]);
+    const m = tx && tx.transaction && tx.transaction.message; if (!m || !m.accountKeys) return;
+    const k = (m.header && m.header.numRequiredSignatures) || 1, signers = m.accountKeys.slice(0, k).map(x => typeof x === 'string' ? x : x.pubkey);
+    seen++; if (signers.includes(w)) own++;
+  } catch (e) { } }));
+  if (seen < 5) throw new Error('not enough samples');
+  return { n: Math.round(all * own / seen), all, own: Math.round(own / seen * 100) };
 }
 async function botScanStep(env, max) {
   const st = await scanState(env); if (!st.on) return st;
@@ -1075,8 +1088,8 @@ async function botScanStep(env, max) {
       const rows = ((await env.DB.prepare('SELECT wallet FROM site_wallets WHERE hidden = 0 AND keep = 0 AND wallet > ? ORDER BY wallet LIMIT 25').bind(st.cur || '').all()).results || []).map(r => r.wallet);
       if (!rows.length) { st.on = 0; st.ended = now(); break; }
       const flag = [];
-      for (let i = 0; i < rows.length; i += 5) {   // 5 at a time — Helius free allows 10 calls a second
-        await Promise.all(rows.slice(i, i + 5).map(async w => { try { const n = await txPerDay(env, key, w); if (n > lim) flag.push([w, n]); else st.ok = (st.ok || 0) + 1; } catch (e) { st.fail = (st.fail || 0) + 1; } }));
+      for (let i = 0; i < rows.length; i += 2) {   // 2 wallets at a time (each busy one samples 10 transactions) — Helius free allows 10 calls a second
+        await Promise.all(rows.slice(i, i + 2).map(async w => { try { const r = await txPerDay(env, key, w, lim); if (r.n > lim) flag.push([w, r.n]); else { st.ok = (st.ok || 0) + 1; if (r.own != null) st.spam = (st.spam || 0) + 1; } } catch (e) { st.fail = (st.fail || 0) + 1; } }));
       }
       if (flag.length) await env.DB.batch(flag.map(([w, n]) => env.DB.prepare("UPDATE site_wallets SET hidden = 2, bot_why = 'nonstop', bot_at = ?, bot_n = ?, bot_avg = 0, bot_toks = 0 WHERE wallet = ? AND hidden = 0 AND keep = 0").bind(now(), n, w)));
       st.found = (st.found || 0) + flag.length; st.done = (st.done || 0) + rows.length; st.cur = rows[rows.length - 1]; done += rows.length;
@@ -2136,7 +2149,7 @@ async function owner(req, env, route, s, se, later) {
     const a = b.action; let st = await scanState(env);
     if (a === 'start') { if (!(await getKey(env, 'helius'))) return fail(req, 400, 'Add a Helius key first');
       const n = await DB.prepare('SELECT COUNT(*) n FROM site_wallets WHERE hidden = 0 AND keep = 0').first();
-      st = { on: 1, started: now(), total: n.n || 0, done: 0, found: 0, ok: 0, fail: 0, cur: '' }; await scanSave(env, st);
+      st = { on: 1, started: now(), total: n.n || 0, done: 0, found: 0, ok: 0, fail: 0, spam: 0, cur: '', v: 2 }; await scanSave(env, st);
       await logEvent(env, 'info', 'wallets', `Bot scan started for ${st.total} wallets`); later(botScanStep(env, 100).catch(() => { })); }
     else if (a === 'stop') { st.on = 0; st.ended = now(); st.stopped = 1; await scanSave(env, st); }
     else if (a === 'step') st = await botScanStep(env, 100);
@@ -2144,6 +2157,10 @@ async function owner(req, env, route, s, se, later) {
       const r = await DB.prepare('DELETE FROM site_wallets WHERE hidden = 2 AND bot_at >= ?').bind(st.started).run(); const n = (r.meta && r.meta.changes) || 0;
       if ((await getSettings(env)).bot_watch === '1') { TRACKED.t = 0; await setSetting(env, 'hook_dirty', '1'); }
       await logEvent(env, 'info', 'wallets', `Bot scan: ${n} bots deleted`); st.deleted = n; await scanSave(env, st); }
+    else if (a === 'undo') { if (!st.started) return fail(req, 400, 'Run a scan first');   // every wallet the last scan flagged goes back to its list
+      const r = await DB.prepare("UPDATE site_wallets SET hidden = 0, bot_why = '', bot_at = 0 WHERE hidden = 2 AND bot_why = 'nonstop' AND bot_at >= ?").bind(st.started).run(); const n = (r.meta && r.meta.changes) || 0;
+      TRACKED.t = 0; if (MEM.base) MEM.base.clear(); await setSetting(env, 'hook_dirty', '1');
+      await logEvent(env, 'info', 'wallets', `Bot scan undone: ${n} wallets moved back`); st.undone = n; st.on = 0; await scanSave(env, st); }
     else return fail(req, 400, 'Unknown action');
     return json(req, { ok: true, scan: await scanView(env, st) });
   }
