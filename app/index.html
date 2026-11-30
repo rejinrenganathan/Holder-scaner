@@ -632,7 +632,7 @@ function nxDrawS() {
   const on = new Set(nxActive(ND).map(x => x[0]));
   $('#ntabs').innerHTML = [['lp', 'Launchpads'], ['mkt', 'Market'], ['aud', 'Audit'], ['pro', 'Promotion & social'], ['pr', 'Price']].map(([k, l]) => { const c = cnt[k].filter(x => on.has(x)).length; return `<span class="ch ${NT === k ? 'on' : ''}" data-t="${k}">${l}${c ? ` <span class="tcn">${c}</span>` : ''}</span>`; }).join('');
   $('#ntabs').querySelectorAll('[data-t]').forEach(c => c.onclick = () => { NT = c.dataset.t; nxDrawS(); });
-  const rv = (k, label, txt, dim) => `<div class="ir tap${dim ? ' dim' : ''}" data-np="${k}"><span>${label}${nxLock(k)}</span><span class="iv ${txt !== 'Any' && txt !== 'All' && txt !== 'Up to 4 days' ? 'on' : ''}">${esc(txt)} <i>${CHEV}</i></span></div>`;
+  const rv = (k, label, txt, dim) => `<div class="ir tap${dim ? ' dim' : ''}" data-np="${k}"><span>${label}${nxLock(k)}</span><span class="iv ${txt !== 'Any' && txt !== 'All' && txt !== 'Up to 4 days' ? 'on' : ''}">${solH(txt)} <i>${CHEV}</i></span></div>`;
   const sw = (k, label, onv, attr) => `<div class="ir"><span class="il">${label}${nxLock(k)}</span><button class="tg ${onv ? 'on' : ''}" ${attr} aria-label="${esc(label)}"></button></div>`;
   const G = (t, rows, note) => `<div class="ih"><span>${t}</span></div><div class="ig">${rows}</div>${note ? `<div class="mu" style="margin:6px 4px 0;font-size:12px">${note}</div>` : ''}`;
   const L = LPSf().length; let h = '';
@@ -738,7 +738,7 @@ async function HotFeed(quiet) {
   if (tab !== 'feed' || FS.tab !== 'hot' || !$('#fl')) return;
   for (const t of j.tokens) META.set(t.mint, { t: Date.now(), d: { sym: t.sym, name: t.name, img: t.img, mc: t.mc, liq: t.liq, ch1: t.ch1, ch5: t.pc && t.pc['5m'], ch24: t.pc && t.pc['24h'], age: t.created ? t.created * 1000 : null, url: t.url || null, pair: t.pair || null } });
   if (!j.tokens.length) { hotEmpty(j); return autoRefresh(Feed); }
-  const fake = j.locked ? Array.from({ length: Math.min(4, j.locked) }, (_, i) => `<div class="tk"><div class="av">??</div><div class="tm"><div class="t1">$LOCKED${i + 1}</div><div class="t2">2 KOL · 1 smart · 12 SOL in</div></div><div class="tr"><div class="t1">$420K</div><div class="t2 up">+38%</div></div></div>`).join('') : '';
+  const fake = j.locked ? Array.from({ length: Math.min(4, j.locked) }, (_, i) => `<div class="tk"><div class="av">??</div><div class="tm"><div class="t1">$LOCKED${i + 1}</div><div class="t2">2 KOL · 1 smart · ${sol(12, 10)} in</div></div><div class="tr"><div class="t1">$420K</div><div class="t2 up">+38%</div></div></div>`).join('') : '';
   $('#fl').innerHTML = `<div class="tl">${j.tokens.map(hotRow).join('')}</div>` + (j.locked ? `<div class="lockwrap"><div class="cd blur" style="padding:2px 16px">${fake}</div><div class="unlock">${lockCard(j.locked, 'tokens')}</div></div>` : '');
   bindRows($('#fl'));
   autoRefresh(Feed);
@@ -788,7 +788,7 @@ function hotRow(t) {
     : t.migTag && t.stage === 'mig' ? `<div class="bnd"><span class="srp mg" style="margin:0">Migrated</span></div>` : '';
   const wl = t.wl || [], more = (t.wn || 0) - Math.min(wl.length, (t.wn || 0) > 6 ? 5 : 6);
   const stack = (t.wn || 0) > 6 ? wl.slice(0, 5).map(w => wAv(w)).join('') + `<span class="wav more">+${t.wn - 5}</span>` : wl.map(w => wAv(w)).join('');
-  const lmv = t.showLm && t.lm ? `<div class="lmv">${wAv(t.lm)}<b>${esc(t.lm.name || (t.lm.x ? '@' + t.lm.x : t.lm.kind === 'dev' ? 'Dev' : 'Wallet'))}</b>${t.lm.act === 'launch' ? `<span class="ltag">Launched</span>${t.devN != null ? `<span>· ${fmt(t.devN)} / ${fmt(t.devMig || 0)} migrated</span>` : ''}` : `<span>bought ${sol(t.lm.sol || 0, 10)}</span>`}<span>· ${ago(t.lm.ts)} ago</span></div>` : '';
+  const lmv = t.showLm && t.lm ? `<div class="lmv">${wAv(t.lm)}<b>${esc(t.lm.name || (t.lm.x ? '@' + t.lm.x : t.lm.kind === 'dev' ? 'Dev' : 'Wallet'))}</b>${t.lm.act === 'launch' ? `<span class="ltag">Launched</span>${t.devN != null ? `<span>· ${fmt(t.devN)} / ${fmt(t.devMig || 0)} migrated</span>` : ''}` : `<span>${t.lm.act === 'sell' ? 'sold' : 'bought'} ${sol(t.lm.sol || 0, 10)}</span>`}<span>· ${ago(t.lm.ts)} ago</span></div>` : '';
   const wrow = t.wn ? `<button class="wrow" data-wl="${esc(t.mint)}"><span class="wstk">${stack}</span><span class="wtx"><b>${fmt(t.wn)} wallet${t.wn === 1 ? '' : 's'}</b><span class="mu"> · ${t.launch && !t.solIn ? 'dev launch' : sol(t.solIn || 0, 11) + (t.holding != null ? ` · ${t.holding} holding` : '')}</span></span>${ic('chev', 15)}</button>` : '';
   return `<div class="tr2 tk2" data-m="${esc(t.mint)}">
    <div class="th">${tLogo(t)}<div class="tn"><div class="t1n">${esc(t.sym || short(t.mint))} <span>${esc(t.name || '')}</span></div><div class="tmeta">${meta}</div></div>
@@ -857,7 +857,7 @@ async function TabFeed(quiet) {
     if (tb === 'mine') emptyC('No buys yet', `Your wallets made no buys in ${w}`, null, ['Add wallets', () => go('wallets'), 'b']);
     else emptyC('Quiet right now', tb === 'dev' ? `No launches or buys from tracked devs in ${w}` : `No ${tb === 'kol' ? 'KOL' : 'smart'} buys in ${w}`, null, moreTime());
     return autoRefresh(Feed); }
-  const fake = j.locked ? Array.from({ length: Math.min(4, j.locked) }, (_, i) => `<div class="tk"><div class="av">??</div><div class="tm"><div class="t1">$LOCKED${i + 1}</div><div class="t2">2 KOL · 12 SOL in</div></div><div class="tr"><div class="t1">$420K</div></div></div>`).join('') : '';
+  const fake = j.locked ? Array.from({ length: Math.min(4, j.locked) }, (_, i) => `<div class="tk"><div class="av">??</div><div class="tm"><div class="t1">$LOCKED${i + 1}</div><div class="t2">2 KOL · ${sol(12, 10)} in</div></div><div class="tr"><div class="t1">$420K</div></div></div>`).join('') : '';
   $('#fl').innerHTML = `<div class="tl">${j.tokens.map(t => hotRow({ ...t, showLm: true })).join('')}</div>` + (j.locked ? `<div class="lockwrap"><div class="cd blur" style="padding:2px 16px">${fake}</div><div class="unlock">${lockCard(j.locked, 'tokens')}</div></div>` : '');
   bindRows($('#fl'));
   autoRefresh(Feed);
@@ -1061,7 +1061,7 @@ const FS = { tab: 'new', win: 3600 };
 const winLab = w => (HOT_WIN.find(x => x[0] === w) || [0, Math.round(w / 60) + 'm'])[1];
 // minimal empty screen: title, one line, optional white button, optional quiet link
 function emptyC(title, sub, cta, link) {
-  $('#fl').innerHTML = `<div class="emp"><div class="emp-t">${esc(title)}</div>${sub ? `<div class="emp-s">${esc(sub)}</div>` : ''}${cta ? `<button class="emp-c" id="empC">${esc(cta[0])}</button>` : ''}${link ? `<button class="emp-l ${link[2] || ''}" id="empL">${esc(link[0])}</button>` : ''}</div>`;
+  $('#fl').innerHTML = `<div class="emp"><div class="emp-t">${esc(title)}</div>${sub ? `<div class="emp-s">${solH(sub)}</div>` : ''}${cta ? `<button class="emp-c" id="empC">${solH(cta[0])}</button>` : ''}${link ? `<button class="emp-l ${link[2] || ''}" id="empL">${esc(link[0])}</button>` : ''}</div>`;
   if (cta) $('#empC').onclick = () => { buzz(8); cta[1](); }; if (link) $('#empL').onclick = () => { buzz(5); link[1](); };
 }
 const moreTime = () => FS.win < 86400 ? ['View 24h', () => { FS.win = 86400; Feed(); }, 'b'] : null;
@@ -1118,7 +1118,7 @@ async function Feed(quiet) {
   $('#fnote').innerHTML = `<span class="live"></span>${{ hot: 'Most KOL and smart buys', kol: 'Bought by KOLs', smart: 'Bought by smart wallets', spikes: '3+ buys in 15 minutes', mine: 'Bought by your wallets' }[FS.tab]}`;
   if (!j.tokens.length) { $('#fl').innerHTML = `<div class="cd center mu" style="padding:28px 16px">${FS.tab === 'mine' ? 'No buys from your wallets in this time. Add wallets in the Wallets tab.' : 'No buys in this time yet. Try a longer window.'}</div>`; return autoRefresh(Feed); }
   const rows = j.tokens.map(tokenRow).join('');
-  const fake = j.locked ? Array.from({ length: Math.min(4, j.locked) }, (_, i) => `<div class="tk"><div class="av">??</div><div class="tm"><div class="t1">$LOCKED${i + 1}</div><div class="t2">2 KOL · 1 smart · 12 SOL in</div></div><div class="tr"><div class="t1">$420K</div><div class="t2 up">+38%</div></div></div>`).join('') : '';
+  const fake = j.locked ? Array.from({ length: Math.min(4, j.locked) }, (_, i) => `<div class="tk"><div class="av">??</div><div class="tm"><div class="t1">$LOCKED${i + 1}</div><div class="t2">2 KOL · 1 smart · ${sol(12, 10)} in</div></div><div class="tr"><div class="t1">$420K</div><div class="t2 up">+38%</div></div></div>`).join('') : '';
   $('#fl').innerHTML = `<div class="cd" style="padding:2px 16px">${rows}</div>` + (j.locked ? `<div class="lockwrap"><div class="cd blur" style="padding:2px 16px">${fake}</div><div class="unlock">${lockCard(j.locked, 'tokens')}</div></div>` : '');
   $('#fl').querySelectorAll('.tk[data-m]').forEach(r => r.onclick = () => tokenSheet(r.dataset.m));
   autoRefresh(Feed);
@@ -1512,7 +1512,7 @@ async function paySheet(plan) {
   sheet(`<h3>Get ${esc(PLAN[it.plan])}</h3>
    <div class="cd center" style="padding:16px"><div class="kn" style="font-size:34px">${sol(it.sol, 26)}</div><div class="mu">${it.usd ? '≈ $' + fmt(Math.round(it.sol * it.usd)) + ' · ' : ''}${esc(endsText(it.plan))}</div></div>
    <div id="pbtns">${payButtons(it)}</div><div class="mu center mt" id="pst">&nbsp;</div>
-   <div class="mu3 center mt">Sends exactly ${it.sol} SOL to Scan Holders (${short(it.recipient)}). Your plan turns on by itself once the network confirms — usually within a minute. A different amount is not accepted and gets refunded by hand.</div>`, bg => bindPay(bg, it));
+   <div class="mu3 center mt">Sends exactly ${sol(it.sol, 10)} to Scan Holders (${short(it.recipient)}). Your plan turns on by itself once the network confirms — usually within a minute. A different amount is not accepted and gets refunded by hand.</div>`, bg => bindPay(bg, it));
   watchPay(it.ref, 4000);
 }
 // poll while the sheet is open; checking again right away when you come back from the wallet app
@@ -1597,7 +1597,7 @@ async function Account() {
       ${payOn ? `<span class="rad${on ? ' on' : ''}"></span>` : ''}<div style="flex:1"><div>${PLAN[k]} ${k === 'lifetime' ? '<span class="pl sm pr">Founder</span>' : save > 0 ? `<span class="pl sm ok">Save ${save}%</span>` : ''}</div>
       <div class="mu">${k === 'lifetime' ? `Pay once · ${fmt(SITE.founderLeft)} of ${fmt(SITE.founder_max)} left` : per > 1 ? sol(Math.round(prices[k] / per * 100) / 100, 10) + ' a month' : 'Monthly'}</div></div><b>${sol(prices[k])}</b></div>`; }).join('');
   const plans = `<div class="sec">${timedOn ? 'Renew or change plan' : 'Plans'}</div><div class="cd">${plansHtml}
-    <button class="bt ${payOn ? 'bp' : ''} wide mt" id="pay" ${payOn && PAYSEL ? '' : 'disabled'}>${!payOn ? 'Payments open soon' : !me ? 'Sign in to get a plan' : `Pay ${prices[PAYSEL]} SOL`}</button>
+    <button class="bt ${payOn ? 'bp' : ''} wide mt" id="pay" ${payOn && PAYSEL ? '' : 'disabled'}>${!payOn ? 'Payments open soon' : !me ? 'Sign in to get a plan' : `Pay ${sol(prices[PAYSEL], 14)}`}</button>
     <div class="mu3 center mt">${payOn && timedOn ? 'Renewing adds the days on top of the time you have left. ' : ''}Pay in SOL from your wallet. Unlocks every token, every buyer and unlimited wallets.</div></div>`;
   const legal = `<div class="cd" style="padding:2px 16px"><div class="row tap" data-l="terms"><span>Terms</span><span class="chev">›</span></div><div class="row tap" data-l="privacy"><span>Privacy</span><span class="chev">›</span></div><div class="row tap" data-l="risk"><span>Not financial advice</span><span class="chev">›</span></div></div>
    <div class="mu3 center" style="margin-top:14px">Scan Holders</div>`;
@@ -1627,7 +1627,7 @@ async function receipts() {
   const el = $('#rcpt'); if (!el || tab !== 'account' || !j.payments.length) return;
   el.innerHTML = `<div class="sec">Payments</div><div class="cd" style="padding:2px 16px">${j.payments.map(p => `<div class="row"><div style="min-width:0;flex:1"><div>${esc(PLAN[p.plan] || p.plan)}</div>
     <div class="mu">${dateOf(p.paidAt || p.created)}${p.status === 'review' ? ' · being refunded' : p.status === 'refunded' ? ' · refunded' : ''}</div></div>
-    <div class="tr"><b>${p.status === 'paid' ? p.sol : p.got} SOL</b>${p.sig ? `<div><a class="mu" href="https://solscan.io/tx/${esc(p.sig)}" target="_blank" rel="noopener">Receipt</a></div>` : ''}</div></div>`).join('')}</div>`;
+    <div class="tr"><b>${sol(p.status === 'paid' ? p.sol : p.got)}</b>${p.sig ? `<div><a class="mu" href="https://solscan.io/tx/${esc(p.sig)}" target="_blank" rel="noopener">Receipt</a></div>` : ''}</div></div>`).join('')}</div>`;
 }
 function legalSheet(k) {
   const T = {

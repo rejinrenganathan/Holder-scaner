@@ -9,7 +9,7 @@
 // the plan price to the payment wallet with that key attached. The server finds the transfer by the key on Helius, checks recipient,
 // exact amount, confirmation and that the signature was never used before, then turns the plan on. A cron re-checks every 5 minutes.
 
-const API_V = 39;
+const API_V = 43;
 // Owner wallet(s) — always allowed into the dashboard. More owners can be added in Site control.
 const OWNER_WALLETS = 'CZQkA9JszBPP7x2LescrtZwh1LGoxZwnW68wLbdFPz93';
 // Sites allowed to call this API from a browser
@@ -1033,7 +1033,7 @@ async function newFeed(req, env, s, u, full, later, q) {
   let st = null; try { st = q.get('cur') ? JSON.parse(atob(q.get('cur'))) : null; } catch (e) { st = null; }
   if (!full) st = null;   // free: first page only
   const p = nfParams(f, Math.floor(T / 60) * 60), ck = 'nf:' + JSON.stringify([p, st, PAGE, dry, f.soc, f.pc, f.paid, f.boost, f.ads, f.lpOff, f.stage]);
-  MEM.nf = MEM.nf || new Map(); const hit = MEM.nf.get(ck); if (hit && Date.now() - hit.t < 45000) return json(req, hit.j);
+  MEM.nf = MEM.nf || new Map(); const hit = MEM.nf.get(ck); if (hit && Date.now() - hit.t < 45000) return json(req, await nfWallets(env, hit.j, u, T));
   const D = { checked: 0, noLp: 0, lpOff: 0, unsafe: 0, by: {} }, out = [], seen = new Set();
   let cur = st ? st.c : null, idx = st ? st.i || 0 : 0, calls = 0, next = null, done = false, total = null, lastCreated = null, stErr = null;
   const dexOn = f.paid || f.boost || f.ads, cand = [];
@@ -1073,7 +1073,37 @@ async function newFeed(req, env, s, u, full, later, q) {
   const j = { ...base, tokens, count: tokens.length, more: !!next && !done, next: full && next && !done ? btoa(JSON.stringify(next)) : null, done: done && !next, total, checked: D.checked, checkedTo: lastCreated, calls,
     diag: D, waiting, stErr, markets, quotes: NF_QUOTES, limit: full ? null : PAGE, locked: !full && total ? Math.max(0, total - tokens.length) : 0 };
   if (!stErr) { MEM.nf.set(ck, { t: Date.now(), j }); if (MEM.nf.size > 300) for (const k of [...MEM.nf.keys()].slice(0, 100)) MEM.nf.delete(k); }
-  return json(req, j);
+  return json(req, await nfWallets(env, j, u, T));
+}
+// v43: New cards get the same wallet row as Hot — KOL / smart / dev wallets from the site lists (+ your own wallets) that traded these coins, from trades we already saved.
+// Added per request after the shared cache (your own wallets are yours only). No extra Solana Tracker / Helius calls.
+async function nfWallets(env, j, u, T) {
+  const mints = (j.tokens || []).map(t => t.mint); if (!mints.length) return j;
+  const uid = u ? u.id : -1, follow = !u || u.follow !== 0, since = T - 864000, by = {};
+  const SEL = `t.mint, t.wallet, SUM(CASE WHEN t.side = 'buy' THEN t.sol ELSE 0 END) bsol, SUM(CASE WHEN t.side = 'sell' THEN t.sol ELSE 0 END) ssol,
+    SUM(CASE WHEN t.side = 'buy' THEN 1 ELSE 0 END) bn, SUM(CASE WHEN t.side = 'sell' THEN 1 ELSE 0 END) sn, SUM(CASE WHEN t.side = 'buy' THEN t.amt ELSE 0 END) bamt, SUM(CASE WHEN t.side = 'sell' THEN t.amt ELSE 0 END) samt,
+    MIN(CASE WHEN t.side = 'buy' THEN t.ts END) bfirst, MAX(CASE WHEN t.side = 'buy' THEN t.ts END) blast, MAX(CASE WHEN t.side = 'sell' THEN t.ts END) slast`;
+  const ph = mints.map(() => '?').join(',');
+  try {
+    const rows = [];
+    if (follow) rows.push(...(((await env.DB.prepare(`SELECT ${SEL}, sw.kind, sw.name, sw.handle FROM trades t JOIN site_wallets sw ON sw.wallet = t.wallet AND sw.hidden = 0
+      WHERE t.mint IN (${ph}) AND t.ts > ? GROUP BY t.mint, t.wallet LIMIT 2000`).bind(...mints, since).all()).results) || []));
+    if (uid >= 0) { const seen = new Set(rows.map(r => r.mint + '|' + r.wallet));
+      for (const r of ((await env.DB.prepare(`SELECT ${SEL}, 'mine' kind, uw.name, uw.handle FROM trades t JOIN user_wallets uw ON uw.wallet = t.wallet AND uw.user_id = ?
+        WHERE t.mint IN (${ph}) AND t.ts > ? GROUP BY t.mint, t.wallet LIMIT 1000`).bind(uid, ...mints, since).all()).results) || []) if (!seen.has(r.mint + '|' + r.wallet)) rows.push(r); }
+    for (const r of rows) {
+      if (!r.bn && !r.sn) continue;
+      const holding = r.bamt > 0 ? (r.bamt - (r.samt || 0)) / r.bamt > 0.5 : !r.sn;
+      const x = by[r.mint] = by[r.mint] || { n: 0, solIn: 0, holding: 0, w: [] };
+      x.n++; x.solIn += r.bsol || 0; if (holding) x.holding++;
+      const sold = (r.slast || 0) > (r.blast || 0);
+      x.w.push({ kind: r.kind, name: r.name || '', x: r.handle || '', ts: r.bfirst || r.slast, lt: Math.max(r.blast || 0, r.slast || 0), act: sold ? 'sell' : 'buy', sol: Math.round((sold ? r.ssol : r.bsol) * 100) / 100 });
+    }
+  } catch (e) { return j; }
+  return { ...j, tokens: j.tokens.map(t => { const x = by[t.mint]; if (!x) return t;
+    const w = x.w.slice().sort((a, b) => (a.ts || 0) - (b.ts || 0)), last = x.w.slice().sort((a, b) => b.lt - a.lt)[0];
+    return { ...t, wn: x.n, solIn: Math.round(x.solIn * 100) / 100, holding: x.holding, wl: w.slice(0, 6).map(z => ({ kind: z.kind, name: z.name, x: z.x })),
+      lm: { name: last.name, x: last.x, kind: last.kind, sol: last.sol, ts: last.lt, act: last.act }, showLm: true }; }) };
 }
 // ---------- app-wide search: coins (Solana Tracker, any age, biggest first) + wallets from the site lists / your list ----------
 async function searchApi(req, env, s, u, q) {
